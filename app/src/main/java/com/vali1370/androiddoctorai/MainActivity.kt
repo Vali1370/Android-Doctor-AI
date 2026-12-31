@@ -44,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -229,6 +230,19 @@ object DeviceDiagnostics {
 
 @Composable
 fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit) {
+    val batteryHistory = remember { mutableStateListOf<Float>() }
+    val ramHistory = remember { mutableStateListOf<Float>() }
+    val storageHistory = remember { mutableStateListOf<Float>() }
+
+    LaunchedEffect(report.updatedAt) {
+        batteryHistory.add(report.batteryPercent.toFloat())
+        ramHistory.add(report.ramUsedPercent)
+        storageHistory.add(report.storageUsedPercent)
+        while (batteryHistory.size > 30) batteryHistory.removeAt(0)
+        while (ramHistory.size > 30) ramHistory.removeAt(0)
+        while (storageHistory.size > 30) storageHistory.removeAt(0)
+    }
+
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -269,6 +283,9 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit) {
                     }
                     LiveMeter("مصرف RAM", report.ramUsedPercent, "${report.ramUsedPercent.toInt()}٪")
                     LiveMeter("حافظه داخلی استفاده‌شده", report.storageUsedPercent, "${report.storageUsedPercent.toInt()}٪")
+                    HistoryGraph("روند باتری", batteryHistory, Color(0xFF4ADE80))
+                    HistoryGraph("روند RAM", ramHistory, Color(0xFF38BDF8))
+                    HistoryGraph("روند حافظه", storageHistory, Color(0xFFFBBF24))
                 }
             }
         }
@@ -295,6 +312,28 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(20.dp))
+        }
+    }
+}
+
+@Composable
+private fun HistoryGraph(title: String, values: List<Float>, lineColor: Color) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text("$title · ۳۰ نمونه اخیر", color = Muted, fontSize = 11.sp)
+        Canvas(Modifier.fillMaxWidth().height(38.dp)) {
+            if (values.size < 2) return@Canvas
+            val minValue = 0f
+            val maxValue = 100f
+            val points = values.mapIndexed { index, value ->
+                Offset(
+                    x = size.width * index / (values.size - 1).toFloat(),
+                    y = size.height - ((value.coerceIn(minValue, maxValue) - minValue) /
+                        (maxValue - minValue)) * size.height
+                )
+            }
+            for (index in 0 until points.lastIndex) {
+                drawLine(lineColor, points[index], points[index + 1], strokeWidth = 3f, cap = StrokeCap.Round)
+            }
         }
     }
 }
