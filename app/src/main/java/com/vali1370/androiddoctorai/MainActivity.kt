@@ -89,13 +89,25 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            var report by remember { mutableStateOf(DeviceDiagnostics.collect(this)) }
+            var report by remember { mutableStateOf<DiagnosticReport?>(null) }
+            val refreshScope = rememberCoroutineScope()
 
-            // Poll only public Android APIs; refresh the dashboard every two seconds.
+            fun refreshReport() {
+                refreshScope.launch {
+                    val result = runCatching {
+                        withContext(Dispatchers.IO) {
+                            DeviceDiagnostics.collect(this@MainActivity)
+                        }
+                    }
+                    report = result.getOrNull()
+                }
+            }
+
+            // Keep filesystem and system-service reads off the main UI thread.
             LaunchedEffect(Unit) {
                 while (true) {
+                    refreshReport()
                     delay(2_000)
-                    report = DeviceDiagnostics.collect(this@MainActivity)
                 }
             }
 
@@ -106,8 +118,18 @@ class MainActivity : ComponentActivity() {
                 surface = Panel
             )) {
                 Surface(Modifier.fillMaxSize(), color = Color(0xFF0B1220)) {
-                    Dashboard(report) {
-                        report = DeviceDiagnostics.collect(this@MainActivity)
+                    val currentReport = report
+                    if (currentReport != null) {
+                        Dashboard(currentReport, onRefresh = ::refreshReport)
+                    } else {
+                        Column(
+                            modifier = Modifier.fillMaxSize().padding(24.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text("در حال اسکن اطلاعات دستگاه…", color = Neon, fontSize = 18.sp)
+                            Text("خواندن اطلاعات از APIهای مجاز Android انجام می‌شود.", color = Muted, fontSize = 12.sp)
+                        }
                     }
                 }
             }
@@ -253,9 +275,11 @@ object DeviceDiagnostics {
         return try {
             val line = File("/proc/stat").useLines { lines -> lines.firstOrNull() } ?: return null
             val values = line.trim().split(Regex("\\s+")).drop(1).mapNotNull { it.toLongOrNull() }
-            if (values.size < 5) return null
-            val total = values.sum()
-            val idle = values[3] + values.getOrElse(4) { 0L }
+            // Linux guest and guest_nice are already included in user/nice;
+            // summing them again would understate the calculated CPU usage.
+            if (values.size < 8) return null
+            val total = values.take(8).sum()
+            val idle = values[3] + values[4]
             val oldTotal = previousCpuTotal
             val oldIdle = previousCpuIdle
             previousCpuTotal = total
