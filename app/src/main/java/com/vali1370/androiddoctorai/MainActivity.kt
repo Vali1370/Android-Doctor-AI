@@ -24,12 +24,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -41,7 +45,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            val report = remember { DeviceDiagnostics.collect(this) }
+            var report by remember { mutableStateOf(DeviceDiagnostics.collect(this)) }
             MaterialTheme(colorScheme = darkColorScheme(
                 primary = Color(0xFF67E8F9),
                 secondary = Color(0xFF8BCEFA),
@@ -152,6 +156,12 @@ fun Dashboard(report: DiagnosticReport) {
             Text("Android Doctor AI", color = Color(0xFF67E8F9), fontSize = 25.sp, fontWeight = FontWeight.Bold)
             Text("دستیار عیب‌یابی گوشی اندرویدی", color = Color.LightGray, fontSize = 14.sp)
             Spacer(Modifier.height(8.dp))
+            Button(
+                onClick = { report = DeviceDiagnostics.collect(this@MainActivity) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("اسکن دوباره دستگاه")
+            }
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF123047))) {
                 Column(Modifier.padding(14.dp)) {
                     Text("سطح دسترسی فعلی: عادی", color = Color.White, fontWeight = FontWeight.Bold)
