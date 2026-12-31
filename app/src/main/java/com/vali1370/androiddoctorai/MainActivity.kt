@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.delay
+import java.io.File
 import java.util.Locale
 
 private val Neon = Color(0xFF67E8F9)
@@ -102,6 +103,7 @@ data class DiagnosticReport(
     val charging: Boolean,
     val ramUsedPercent: Float,
     val storageUsedPercent: Float,
+    val cpuUsagePercent: Float?,
     val device: List<DiagnosticItem>,
     val battery: List<DiagnosticItem>,
     val storage: List<DiagnosticItem>,
@@ -169,7 +171,9 @@ object DeviceDiagnostics {
             DiagnosticItem("وضعیت کمبود RAM", if (memoryInfo.lowMemory) "هشدار سیستم فعال است" else "عادی")
         )
 
+        val cpuUsagePercent = readCpuUsagePercent()
         val cpu = mutableListOf(
+            DiagnosticItem("مصرف تقریبی CPU", cpuUsagePercent?.let { String.format(Locale.US, "%.1f%%", it) } ?: "در حال نمونه‌برداری", "برآورد از شمارنده‌های /proc/stat؛ ممکن است در بعضی دستگاه‌ها در دسترس نباشد."),
             DiagnosticItem("تعداد هسته‌های قابل مشاهده", Runtime.getRuntime().availableProcessors().toString()),
             DiagnosticItem("معماری پردازنده", Build.SUPPORTED_ABIS.joinToString(", ")),
             DiagnosticItem("نسخه سخت‌افزار", Build.HARDWARE.ifBlank { "نامشخص" })
@@ -199,6 +203,7 @@ object DeviceDiagnostics {
             charging = charging,
             ramUsedPercent = usedRamPercent,
             storageUsedPercent = usedStoragePercent,
+            cpuUsagePercent = cpuUsagePercent,
             device = device,
             battery = battery,
             storage = storage,
@@ -207,12 +212,40 @@ object DeviceDiagnostics {
             sensors = sensors,
             notes = listOf(
                 "مقادیر باتری، RAM، فضای ذخیره‌سازی و وضعیت حرارتی هر دو ثانیه تازه‌سازی می‌شوند.",
+                "مصرف CPU در صورت اجازه سیستم از اختلاف شمارنده‌های /proc/stat تخمین زده می‌شود؛ مقدار آن معیار رسمی سازنده نیست.",
                 "Android دسترسی به همه جزئیات سخت‌افزار، فرکانس و مصرف دقیق CPU یا ظرفیت واقعی باتری را برای همه برنامه‌ها نمی‌دهد.",
                 "خوانش زنده شتاب‌سنج، ژیروسکوپ، نور و مجاورت در صورت وجود سخت‌افزار فعال است؛ مقدارها خام هستند و تفسیر پزشکی یا تشخیص قطعی نیستند.",
                 "هیچ فایل یا تنظیم سیستمی تغییر داده نمی‌شود."
             ),
             updatedAt = System.currentTimeMillis()
         )
+    }
+
+    private var previousCpuTotal: Long? = null
+    private var previousCpuIdle: Long? = null
+
+    @Synchronized
+    private fun readCpuUsagePercent(): Float? {
+        return try {
+            val line = File("/proc/stat").useLines { lines -> lines.firstOrNull() } ?: return null
+            val values = line.trim().split(Regex("\\s+")).drop(1).mapNotNull { it.toLongOrNull() }
+            if (values.size < 5) return null
+            val total = values.sum()
+            val idle = values[3] + values.getOrElse(4) { 0L }
+            val oldTotal = previousCpuTotal
+            val oldIdle = previousCpuIdle
+            previousCpuTotal = total
+            previousCpuIdle = idle
+            if (oldTotal == null || oldIdle == null) return null
+            val totalDelta = total - oldTotal
+            val idleDelta = idle - oldIdle
+            if (totalDelta <= 0L) null else {
+                (((totalDelta - idleDelta).toDouble() / totalDelta) * 100.0)
+                    .toFloat().coerceIn(0f, 100f)
+            }
+        } catch (_: Exception) {
+            null
+        }
     }
 
     private fun formatBytes(bytes: Long): String {
@@ -234,11 +267,14 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit) {
     val batteryHistory = remember { mutableStateListOf<Float>() }
     val ramHistory = remember { mutableStateListOf<Float>() }
     val storageHistory = remember { mutableStateListOf<Float>() }
+    val cpuHistory = remember { mutableStateListOf<Float>() }
 
     LaunchedEffect(report.updatedAt) {
         batteryHistory.add(report.batteryPercent.toFloat())
         ramHistory.add(report.ramUsedPercent)
         storageHistory.add(report.storageUsedPercent)
+        report.cpuUsagePercent?.let { cpuHistory.add(it) }
+        while (cpuHistory.size > 30) cpuHistory.removeAt(0)
         while (batteryHistory.size > 30) batteryHistory.removeAt(0)
         while (ramHistory.size > 30) ramHistory.removeAt(0)
         while (storageHistory.size > 30) storageHistory.removeAt(0)
@@ -270,6 +306,7 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit) {
                         appendLine("وضعیت شارژ: ${report.battery.getOrNull(1)?.value ?: "نامشخص"}")
                         appendLine("RAM مصرف‌شده: ${report.ramUsedPercent.toInt()}%")
                         appendLine("حافظه داخلی مصرف‌شده: ${report.storageUsedPercent.toInt()}%")
+                        appendLine("مصرف تقریبی CPU: ${report.cpuUsagePercent?.let { String.format(Locale.US, "%.1f%%", it) } ?: "نامشخص"}")
                         appendLine("زمان گزارش: ${String.format(Locale.US, "%tF %tT", report.updatedAt, report.updatedAt)}")
                         appendLine()
                         appendLine("این گزارش از APIهای عمومی اندروید تهیه شده و جایگزین تست تخصصی سخت‌افزار نیست.")
@@ -311,6 +348,12 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit) {
                     HistoryGraph("روند باتری", batteryHistory, Color(0xFF4ADE80))
                     HistoryGraph("روند RAM", ramHistory, Color(0xFF38BDF8))
                     HistoryGraph("روند حافظه", storageHistory, Color(0xFFFBBF24))
+                    if (report.cpuUsagePercent != null) {
+                        LiveMeter("مصرف تقریبی CPU", report.cpuUsagePercent, String.format(Locale.US, "%.1f٪", report.cpuUsagePercent))
+                    } else {
+                        Text("مصرف CPU: در انتظار نمونه‌برداری یا دسترسی سیستم", color = Muted, fontSize = 11.sp)
+                    }
+                    HistoryGraph("روند مصرف تقریبی CPU", cpuHistory, Color(0xFFC084FC))
                 }
             }
         }
