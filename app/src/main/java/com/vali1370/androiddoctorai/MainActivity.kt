@@ -145,6 +145,12 @@ object DeviceDiagnostics {
         val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
         val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
             status == BatteryManager.BATTERY_STATUS_FULL
+        val chargingStatus = when (status) {
+            BatteryManager.BATTERY_STATUS_CHARGING, BatteryManager.BATTERY_STATUS_FULL -> "در حال شارژ / کامل"
+            BatteryManager.BATTERY_STATUS_DISCHARGING -> "در حال تخلیه"
+            BatteryManager.BATTERY_STATUS_NOT_CHARGING -> "شارژ نمی‌شود"
+            else -> "نامشخص"
+        }
         val health = when (batteryIntent?.getIntExtra(BatteryManager.EXTRA_HEALTH, -1)) {
             BatteryManager.BATTERY_HEALTH_GOOD -> "خوب"
             BatteryManager.BATTERY_HEALTH_OVERHEAT -> "بیش از حد گرم"
@@ -156,8 +162,8 @@ object DeviceDiagnostics {
         val temperature = batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1)
             ?.takeIf { it >= 0 }?.let { String.format(Locale.US, "%.1f °C", it / 10.0) } ?: "نامشخص"
         val battery = listOf(
-            DiagnosticItem("شارژ باتری", "$percent٪"),
-            DiagnosticItem("وضعیت شارژ", if (charging) "در حال شارژ / کامل" else "در حال تخلیه"),
+            DiagnosticItem("شارژ باتری", if (percent in 0..100) "$percent٪" else "نامشخص"),
+            DiagnosticItem("وضعیت شارژ", chargingStatus),
             DiagnosticItem("سلامت گزارش‌شده", health, "گزارش سیستم‌عامل است؛ تست ظرفیت واقعی باتری نیست."),
             DiagnosticItem("دمای باتری", temperature)
         )
@@ -355,7 +361,7 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit) {
                         Column {
                             Text("باتری", color = Muted, fontSize = 13.sp)
                             Text(if (report.batteryPercent in 0..100) "${report.batteryPercent}٪" else "نامشخص", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
-                            Text(if (report.charging) "در حال شارژ" else "در حال مصرف", color = if (report.charging) Color(0xFF86EFAC) else Muted, fontSize = 12.sp)
+                            Text(report.battery.getOrNull(1)?.value ?: "نامشخص", color = if (report.charging) Color(0xFF86EFAC) else Muted, fontSize = 12.sp)
                         }
                     }
                     LiveMeter("مصرف RAM", report.ramUsedPercent, "${report.ramUsedPercent.toInt()}٪")
@@ -530,10 +536,12 @@ private fun BatteryGraphic(percent: Int, charging: Boolean) {
         val top = (size.height - bodyHeight) / 2f
         drawRoundRect(Color(0xFF8293A8), Offset(0f, top), Size(bodyWidth, bodyHeight),
             cornerRadius = CornerRadius(12f), style = Stroke(width = 4f))
-        val innerWidth = (bodyWidth - 12f).coerceAtLeast(0f) * (safePercent / 100f)
-        if (innerWidth > 0f) {
-            drawRoundRect(fill, Offset(6f, top + 6f), Size(innerWidth, bodyHeight - 12f),
-                cornerRadius = CornerRadius(7f))
+        if (percent in 0..100) {
+            val innerWidth = (bodyWidth - 12f).coerceAtLeast(0f) * (safePercent / 100f)
+            if (innerWidth > 0f) {
+                drawRoundRect(fill, Offset(6f, top + 6f), Size(innerWidth, bodyHeight - 12f),
+                    cornerRadius = CornerRadius(7f))
+            }
         }
         drawRoundRect(Color(0xFF8293A8), Offset(bodyWidth + 3f, size.height * 0.36f),
             Size(size.width - bodyWidth - 3f, size.height * 0.28f), cornerRadius = CornerRadius(4f))
@@ -759,6 +767,8 @@ private fun MicrophoneQuickTest() {
                 busy = true
                 status = "در حال ضبط نمونه کوتاه…"
                 val file = File(context.cacheDir, "microphone-self-test.m4a")
+                var playbackStarted = false
+                var player: MediaPlayer? = null
                 try {
                     withContext(Dispatchers.IO) {
                         val recorder = MediaRecorder()
@@ -775,19 +785,35 @@ private fun MicrophoneQuickTest() {
                             recorder.release()
                         }
                     }
-                    val player = MediaPlayer.create(context, Uri.fromFile(file))
+                    player = MediaPlayer.create(context, Uri.fromFile(file))
                     if (player != null) {
-                        player.setOnCompletionListener { it.release() }
-                        player.start()
-                        status = "نمونه ضبط شد و پخش شد؛ کیفیت صدا را بررسی کن."
+                        player?.setOnCompletionListener {
+                            it.release()
+                            file.delete()
+                            status = "پخش نمونه تمام شد؛ کیفیت صدا را بررسی کن."
+                            busy = false
+                        }
+                        player?.setOnErrorListener { mediaPlayer, _, _ ->
+                            mediaPlayer.release()
+                            file.delete()
+                            status = "نمونه ضبط شد، اما پخش آن با خطا روبه‌رو شد."
+                            busy = false
+                            true
+                        }
+                        player?.start()
+                        playbackStarted = true
+                        status = "نمونه ضبط شد؛ در حال پخش…"
                     } else {
                         status = "ضبط انجام شد، اما پخش نمونه ممکن نشد."
                     }
                 } catch (_: Exception) {
+                    player?.release()
                     status = "تست کامل نشد؛ مجوز، میکروفون و وضعیت دستگاه را بررسی کن."
                 } finally {
-                    file.delete()
-                    busy = false
+                    if (!playbackStarted) {
+                        file.delete()
+                        busy = false
+                    }
                 }
             }
         }
