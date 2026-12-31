@@ -401,6 +401,7 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit) {
         items(report.cpu) { InfoCard(it) }
         item { Header("تست‌های سریع سخت‌افزار") }
         item { HardwareQuickTests() }
+        item { CameraQuickTest() }
         item { MicrophoneQuickTest() }
         item { Header("خوانش زنده سنسورها") }
         item { SensorLivePanel() }
@@ -747,6 +748,39 @@ private fun HardwareQuickTests() {
                     ) { Text("پایان تست") }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CameraQuickTest() {
+    var status by remember { mutableStateOf("با زدن دکمه، برنامه دوربین پیش‌فرض گوشی باز می‌شود؛ یک عکس آزمایشی بگیر.") }
+    var busy by remember { mutableStateOf(false) }
+    val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
+        busy = false
+        status = if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
+            "تصویر آزمایشی دریافت شد (${bitmap.width} × ${bitmap.height})؛ مسیر دوربین و بازگشت تصویر کار کرد."
+        } else {
+            "تصویری دریافت نشد؛ ممکن است عملیات لغو شده باشد یا برنامه دوربین پاسخ نداده باشد."
+        }
+    }
+    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("تست دوربین", color = Color.White, fontWeight = FontWeight.Bold)
+            Button(onClick = {
+                try {
+                    busy = true
+                    status = "در انتظار برنامه دوربین…"
+                    cameraLauncher.launch(null)
+                } catch (_: Exception) {
+                    busy = false
+                    status = "برنامه دوربین قابل اجرا نیست یا در دستگاه در دسترس نیست."
+                }
+            }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                Text(if (busy) "در انتظار دوربین…" else "باز کردن دوربین و گرفتن عکس آزمایشی")
+            }
+            Text(status, color = Muted, fontSize = 12.sp)
+            Text("این تست از برنامه دوربین نصب‌شده روی گوشی کمک می‌گیرد و به مجوز CAMERA در این برنامه نیاز ندارد. دریافت تصویر، مسیر پایه دوربین را بررسی می‌کند؛ کیفیت لنز، فوکوس، فلش و همه دوربین‌ها را جداگانه تأیید نمی‌کند.", color = Muted, fontSize = 11.sp)
         }
     }
 }
