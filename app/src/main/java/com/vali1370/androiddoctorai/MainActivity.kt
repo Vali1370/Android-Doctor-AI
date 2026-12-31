@@ -8,6 +8,8 @@ import android.hardware.Sensor
 import android.hardware.SensorManager
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.media.MediaRecorder
 import android.media.MediaPlayer
@@ -402,6 +404,7 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit) {
         item { Header("تست‌های سریع سخت‌افزار") }
         item { HardwareQuickTests() }
         item { CameraQuickTest() }
+        item { FlashlightQuickTest() }
         item { MicrophoneQuickTest() }
         item { Header("خوانش زنده سنسورها") }
         item { SensorLivePanel() }
@@ -781,6 +784,94 @@ private fun CameraQuickTest() {
             }
             Text(status, color = Muted, fontSize = 12.sp)
             Text("این تست از برنامه دوربین نصب‌شده روی گوشی کمک می‌گیرد و به مجوز CAMERA در این برنامه نیاز ندارد. دریافت تصویر، مسیر پایه دوربین را بررسی می‌کند؛ کیفیت لنز، فوکوس، فلش و همه دوربین‌ها را جداگانه تأیید نمی‌کند.", color = Muted, fontSize = 11.sp)
+        }
+    }
+}
+
+@Composable
+private fun FlashlightQuickTest() {
+    val context = LocalContext.current
+    val cameraManager = remember(context) {
+        context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+    }
+    var selectedCameraId by remember { mutableStateOf<String?>(null) }
+    var torchOn by remember { mutableStateOf(false) }
+    var status by remember {
+        mutableStateOf("برای آزمایش فلش، دکمه را بزن. مجوز دوربین فقط هنگام درخواست روشن‌کردن فلش پرسیده می‌شود.")
+    }
+
+    fun turnTorchOn() {
+        try {
+            val cameraId = cameraManager.cameraIdList.firstOrNull { id ->
+                cameraManager.getCameraCharacteristics(id)
+                    .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            }
+            if (cameraId == null) {
+                status = "هیچ فلش قابل‌کنترلی روی دوربین‌های دستگاه گزارش نشد."
+                return
+            }
+            cameraManager.setTorchMode(cameraId, true)
+            selectedCameraId = cameraId
+            torchOn = true
+            status = "فلش روشن شد؛ با زدن دکمه دوباره خاموشش کن. هنگام خروج از این بخش نیز خاموش می‌شود."
+        } catch (_: SecurityException) {
+            status = "مجوز دوربین لازم است؛ بدون مجوز فلش روشن نشد."
+        } catch (_: Exception) {
+            status = "فلش روشن نشد؛ ممکن است دوربین در حال استفاده باشد یا دستگاه اجازه ندهد."
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            turnTorchOn()
+        } else {
+            status = "مجوز دوربین داده نشد؛ فلش روشن نشد."
+        }
+    }
+
+    DisposableEffect(torchOn, selectedCameraId) {
+        onDispose {
+            if (torchOn && selectedCameraId != null) {
+                try {
+                    cameraManager.setTorchMode(selectedCameraId!!, false)
+                } catch (_: Exception) {
+                    // The camera may have become unavailable; never block screen disposal.
+                }
+            }
+        }
+    }
+
+    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("تست چراغ‌قوه و فلش دوربین", color = Color.White, fontWeight = FontWeight.Bold)
+            Button(
+                onClick = {
+                    if (torchOn && selectedCameraId != null) {
+                        try {
+                            cameraManager.setTorchMode(selectedCameraId!!, false)
+                            torchOn = false
+                            status = "فلش خاموش شد."
+                        } catch (_: Exception) {
+                            status = "خاموش‌کردن فلش با خطا روبه‌رو شد؛ از بخش تنظیمات سریع گوشی آن را خاموش کن."
+                        }
+                    } else if (context.checkSelfPermission(android.Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+                        turnTorchOn()
+                    } else {
+                        permissionLauncher.launch(android.Manifest.permission.CAMERA)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (torchOn) "خاموش‌کردن فلش" else "درخواست مجوز و روشن‌کردن فلش")
+            }
+            Text(status, color = Muted, fontSize = 12.sp)
+            Text(
+                "این تست فقط فلش قابل‌کنترل دوربین را روشن و خاموش می‌کند. مجوز CAMERA هنگام نیاز درخواست می‌شود؛ برنامه تصویر یا ویدئو ضبط نمی‌کند. اگر خاموش‌کردن خودکار ممکن نشد، از تنظیمات سریع گوشی چراغ‌قوه را خاموش کن.",
+                color = Muted,
+                fontSize = 11.sp
+            )
         }
     }
 }
