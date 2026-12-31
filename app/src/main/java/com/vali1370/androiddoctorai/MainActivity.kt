@@ -358,6 +358,16 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit) {
             }
         }
 
+        item { Header("مرکز تشخیص هوشمند") }
+        items(buildDiagnosticFindings(report)) { finding -> FindingCard(finding) }
+        item {
+            Text(
+                "این تحلیل بر اساس شاخص‌های قابل‌خواندن از Android انجام می‌شود و جایگزین تست تخصصی یا تشخیص قطعی خرابی نیست.",
+                color = Muted,
+                fontSize = 11.sp
+            )
+        }
+
         item { Header("مشخصات دستگاه") }
         items(report.device) { InfoCard(it) }
         item { Header("جزئیات باتری") }
@@ -380,6 +390,88 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit) {
                 }
             }
             Spacer(Modifier.height(20.dp))
+        }
+    }
+}
+
+
+private data class DiagnosticFinding(
+    val title: String, val status: String, val explanation: String,
+    val recommendation: String, val severity: Int
+)
+
+private fun buildDiagnosticFindings(report: DiagnosticReport): List<DiagnosticFinding> {
+    val findings = mutableListOf<DiagnosticFinding>()
+    if (report.batteryPercent <= 15) findings += DiagnosticFinding(
+        "شارژ باتری پایین است", "هشدار",
+        "سطح شارژ فعلی ${report.batteryPercent}٪ است.",
+        "در صورت امکان گوشی را به شارژر استاندارد وصل کن.", 1
+    )
+    val temperatureText = report.battery.firstOrNull { it.title == "دمای باتری" }?.value.orEmpty()
+    val batteryTemp = Regex("""([0-9]+(?:\\.[0-9]+)?)""").find(temperatureText)?.groupValues?.getOrNull(1)?.toFloatOrNull()
+    if (batteryTemp != null && batteryTemp >= 55f) findings += DiagnosticFinding(
+        "دمای باتری بسیار بالا است", "بحرانی",
+        "دمای گزارش‌شده باتری ${temperatureText} است.",
+        "شارژ و اجرای بازی یا برنامه سنگین را متوقف کن و اجازه بده گوشی در محیط خنک شود.", 2
+    ) else if (batteryTemp != null && batteryTemp >= 45f) findings += DiagnosticFinding(
+        "دمای باتری بالاست", "هشدار",
+        "دمای گزارش‌شده باتری ${temperatureText} است.",
+        "برای مدتی از بازی و پردازش سنگین خودداری کن و دما را دوباره بررسی کن.", 1
+    )
+    if (report.storageUsedPercent >= 95f) findings += DiagnosticFinding(
+        "فضای ذخیره‌سازی تقریباً پر است", "بحرانی",
+        "حدود ${report.storageUsedPercent.toInt()}٪ از فضای داخلی استفاده شده است.",
+        "از اطلاعات مهم نسخه پشتیبان بگیر و فقط فایل‌های شخصی غیرضروری را پاک کن؛ فایل‌های سیستمی را دست‌کاری نکن.", 2
+    ) else if (report.storageUsedPercent >= 85f) findings += DiagnosticFinding(
+        "فضای ذخیره‌سازی کم است", "هشدار",
+        "حدود ${report.storageUsedPercent.toInt()}٪ از فضای داخلی استفاده شده است.",
+        "فضای آزاد را با انتقال عکس‌ها و ویدئوهای شخصی به محل امن بیشتر کن.", 1
+    )
+    if (report.ramUsedPercent >= 92f) findings += DiagnosticFinding(
+        "فشار زیاد روی RAM", "هشدار",
+        "مصرف گزارش‌شده RAM حدود ${report.ramUsedPercent.toInt()}٪ است.",
+        "برنامه‌های پرمصرفی را که استفاده نمی‌کنی ببند و اگر کندی ادامه داشت گوشی را راه‌اندازی مجدد کن.", 1
+    )
+    report.cpuUsagePercent?.let { cpu ->
+        if (cpu >= 95f) findings += DiagnosticFinding(
+            "بار پردازنده بسیار زیاد است", "هشدار",
+            "مصرف تقریبی CPU حدود ${cpu.toInt()}٪ برآورد شده است.",
+            "برنامه‌های سنگین یا پردازش‌های پس‌زمینه را بررسی کن و چند دقیقه به گوشی فرصت بده.", 1
+        )
+    }
+    val thermalStatus = report.cpu.firstOrNull { it.title == "وضعیت حرارتی سیستم" }?.value
+    if (thermalStatus in listOf("گرمای زیاد", "بحرانی", "اضطراری", "خاموشی حرارتی")) findings += DiagnosticFinding(
+        "هشدار حرارتی سیستم", "بحرانی",
+        "Android وضعیت حرارتی «$thermalStatus» را گزارش کرده است.",
+        "فعالیت سنگین را متوقف کن و گوشی را در محیط خنک قرار بده. اگر هشدار تکرار می‌شود، دستگاه باید بررسی تخصصی شود.", 2
+    ) else if (thermalStatus == "گرمای متوسط") findings += DiagnosticFinding(
+        "افزایش دمای سیستم", "توجه",
+        "Android وضعیت حرارتی متوسط را گزارش کرده است.",
+        "بار پردازشی را کاهش بده و وضعیت دما را زیر نظر بگیر.", 1
+    )
+    if (findings.isEmpty()) findings += DiagnosticFinding(
+        "مورد غیرعادی مهمی شناسایی نشد", "وضعیت عادی",
+        "شاخص‌های قابل‌دسترسی در محدوده هشدارهای این نسخه قرار ندارند.",
+        "پایش را ادامه بده؛ این نتیجه به معنی سالم بودن قطعی تمام قطعات نیست.", 0
+    )
+    return findings
+}
+
+@Composable
+private fun FindingCard(finding: DiagnosticFinding) {
+    val accent = when (finding.severity) {
+        2 -> Color(0xFFF87171)
+        1 -> Color(0xFFFBBF24)
+        else -> Color(0xFF4ADE80)
+    }
+    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text(finding.title, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text(finding.status, color = accent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+            }
+            Text(finding.explanation, color = Muted, fontSize = 13.sp)
+            Text("پیشنهاد: ${finding.recommendation}", color = Color(0xFFB9D7E8), fontSize = 12.sp)
         }
     }
 }
