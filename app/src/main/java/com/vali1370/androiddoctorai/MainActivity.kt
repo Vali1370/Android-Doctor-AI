@@ -9,6 +9,9 @@ import android.hardware.SensorManager
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.media.AudioManager
+import android.media.MediaRecorder
+import android.media.MediaPlayer
+import android.net.Uri
 import android.media.ToneGenerator
 import android.os.BatteryManager
 import android.os.Vibrator
@@ -19,6 +22,8 @@ import android.os.Environment
 import android.os.PowerManager
 import android.os.StatFs
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -52,6 +57,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -66,6 +72,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 
@@ -386,6 +395,7 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit) {
         items(report.cpu) { InfoCard(it) }
         item { Header("تست‌های سریع سخت‌افزار") }
         item { HardwareQuickTests() }
+        item { MicrophoneQuickTest() }
         item { Header("خوانش زنده سنسورها") }
         item { SensorLivePanel() }
         item { Header("فهرست حسگرهای شناسایی‌شده (${report.sensors.size})") }
@@ -729,6 +739,75 @@ private fun HardwareQuickTests() {
                     ) { Text("پایان تست") }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun MicrophoneQuickTest() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var status by remember { mutableStateOf("برای ضبط نمونه کوتاه، دکمه را بزن. فقط پس از اجازه میکروفون فعال می‌شود.") }
+    var busy by remember { mutableStateOf(false) }
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (!granted) {
+            status = "مجوز میکروفون داده نشد؛ هیچ صدایی ضبط نشد."
+        } else {
+            scope.launch {
+                busy = true
+                status = "در حال ضبط نمونه کوتاه…"
+                val file = File(context.cacheDir, "microphone-self-test.m4a")
+                try {
+                    withContext(Dispatchers.IO) {
+                        val recorder = MediaRecorder()
+                        try {
+                            recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+                            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                            recorder.setOutputFile(file.absolutePath)
+                            recorder.prepare()
+                            recorder.start()
+                            delay(2500)
+                            recorder.stop()
+                        } finally {
+                            recorder.release()
+                        }
+                    }
+                    val player = MediaPlayer.create(context, Uri.fromFile(file))
+                    if (player != null) {
+                        player.setOnCompletionListener { it.release() }
+                        player.start()
+                        status = "نمونه ضبط شد و پخش شد؛ کیفیت صدا را بررسی کن."
+                    } else {
+                        status = "ضبط انجام شد، اما پخش نمونه ممکن نشد."
+                    }
+                } catch (_: Exception) {
+                    status = "تست کامل نشد؛ مجوز، میکروفون و وضعیت دستگاه را بررسی کن."
+                } finally {
+                    file.delete()
+                    busy = false
+                }
+            }
+        }
+    }
+    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("تست میکروفون", color = Color.White, fontWeight = FontWeight.Bold)
+            Button(
+                onClick = { permissionLauncher.launch(android.Manifest.permission.RECORD_AUDIO) },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (busy) "لطفاً صبر کن…" else "ضبط و پخش نمونه ۲٫۵ ثانیه‌ای")
+            }
+            Text(status, color = Muted, fontSize = 12.sp)
+            Text(
+                "با زدن دکمه، اندروید مجوز میکروفون را درخواست می‌کند. نمونه فقط موقتاً در حافظه کش برنامه نگهداری و پس از تست حذف می‌شود؛ چیزی ارسال یا ذخیره دائمی نمی‌شود.",
+                color = Muted,
+                fontSize = 11.sp
+            )
         }
     }
 }
