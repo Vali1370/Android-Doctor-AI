@@ -8,6 +8,8 @@ import android.hardware.Sensor
 import android.hardware.SensorManager
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.os.BatteryManager
 import android.os.Vibrator
 import android.os.VibrationEffect
@@ -610,6 +612,12 @@ private fun HardwareQuickTests() {
     val vibrator = remember(context) {
         context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
     }
+    val toneGenerator = remember {
+        ToneGenerator(AudioManager.STREAM_MUSIC, 75)
+    }
+    DisposableEffect(toneGenerator) {
+        onDispose { toneGenerator.release() }
+    }
     val testColors = listOf(
         Color.Black, Color.White, Color.Red, Color.Green, Color.Blue,
         Color(0xFFFF00FF), Color(0xFFFFFF00), Color(0xFF00FFFF)
@@ -668,6 +676,19 @@ private fun HardwareQuickTests() {
             Text(vibrationMessage, color = Muted, fontSize = 12.sp)
             Text(
                 "این تست فقط فرمان کوتاه لرزش می‌فرستد و نتیجه فیزیکی را به‌صورت خودکار اندازه‌گیری نمی‌کند.",
+                color = Muted,
+                fontSize = 11.sp
+            )
+            Spacer(Modifier.height(4.dp))
+            Text("تست خروجی صدا", color = Color.White, fontWeight = FontWeight.Bold)
+            Button(
+                onClick = { toneGenerator.startTone(ToneGenerator.TONE_PROP_BEEP, 500) },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("پخش صدای آزمایشی")
+            }
+            Text(
+                "اگر صدا شنیده نشد، بلندی صدا، حالت بی‌صدا و خروجی بلوتوث را بررسی کن.",
                 color = Muted,
                 fontSize = 11.sp
             )
