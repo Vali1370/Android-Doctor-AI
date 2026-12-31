@@ -90,16 +90,31 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             var report by remember { mutableStateOf<DiagnosticReport?>(null) }
+            var scanError by remember { mutableStateOf<String?>(null) }
+            var scanInProgress by remember { mutableStateOf(false) }
             val refreshScope = rememberCoroutineScope()
 
             fun refreshReport() {
+                // Prevent slow devices from starting overlapping two-second scans.
+                if (scanInProgress) return
+                scanInProgress = true
                 refreshScope.launch {
-                    val result = runCatching {
-                        withContext(Dispatchers.IO) {
-                            DeviceDiagnostics.collect(this@MainActivity)
+                    try {
+                        val result = runCatching {
+                            withContext(Dispatchers.IO) {
+                                DeviceDiagnostics.collect(this@MainActivity)
+                            }
                         }
+                        result.onSuccess {
+                            report = it
+                            scanError = null
+                        }.onFailure {
+                            // Keep the last good report visible instead of resetting the dashboard.
+                            scanError = it.message ?: "خواندن اطلاعات دستگاه با خطا روبه‌رو شد."
+                        }
+                    } finally {
+                        scanInProgress = false
                     }
-                    report = result.getOrNull()
                 }
             }
 
@@ -120,15 +135,34 @@ class MainActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize(), color = Color(0xFF0B1220)) {
                     val currentReport = report
                     if (currentReport != null) {
-                        Dashboard(currentReport, onRefresh = ::refreshReport)
+                        Column(Modifier.fillMaxSize()) {
+                            if (scanError != null) {
+                                Text(
+                                    "آخرین اسکن ناموفق بود؛ اطلاعات قبلی نمایش داده می‌شود. برای تلاش دوباره «اسکن فوری» را بزن. ${scanError}",
+                                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                                    color = Color(0xFFFFC078),
+                                    fontSize = 12.sp
+                                )
+                            }
+                            Dashboard(currentReport, onRefresh = ::refreshReport)
+                        }
                     } else {
                         Column(
                             modifier = Modifier.fillMaxSize().padding(24.dp),
                             verticalArrangement = Arrangement.Center,
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
-                            Text("در حال اسکن اطلاعات دستگاه…", color = Neon, fontSize = 18.sp)
-                            Text("خواندن اطلاعات از APIهای مجاز Android انجام می‌شود.", color = Muted, fontSize = 12.sp)
+                            Text(
+                                if (scanError == null) "در حال اسکن اطلاعات دستگاه…" else "اسکن انجام نشد",
+                                color = Neon,
+                                fontSize = 18.sp
+                            )
+                            Text(
+                                scanError ?: "خواندن اطلاعات از APIهای مجاز Android انجام می‌شود.",
+                                color = Muted,
+                                fontSize = 12.sp
+                            )
+                            Button(onClick = ::refreshReport) { Text("تلاش دوباره") }
                         }
                     }
                 }
