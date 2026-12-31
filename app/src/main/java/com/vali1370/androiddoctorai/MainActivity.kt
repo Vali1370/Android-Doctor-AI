@@ -126,7 +126,7 @@ object DeviceDiagnostics {
         val batteryIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
-        val percent = if (level >= 0 && scale > 0) ((level * 100) / scale).coerceIn(0, 100) else 0
+        val percent = if (level >= 0 && scale > 0) ((level * 100) / scale).coerceIn(0, 100) else -1
         val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
         val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
             status == BatteryManager.BATTERY_STATUS_FULL
@@ -270,7 +270,7 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit) {
     val cpuHistory = remember { mutableStateListOf<Float>() }
 
     LaunchedEffect(report.updatedAt) {
-        batteryHistory.add(report.batteryPercent.toFloat())
+        if (report.batteryPercent in 0..100) batteryHistory.add(report.batteryPercent.toFloat())
         ramHistory.add(report.ramUsedPercent)
         storageHistory.add(report.storageUsedPercent)
         report.cpuUsagePercent?.let { cpuHistory.add(it) }
@@ -302,7 +302,7 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit) {
                     val summary = buildString {
                         appendLine("گزارش Android Doctor AI")
                         appendLine("دستگاه: ${report.device.firstOrNull()?.value ?: "نامشخص"}")
-                        appendLine("باتری: ${report.batteryPercent}%")
+                        appendLine("باتری: ${if (report.batteryPercent in 0..100) "${report.batteryPercent}%" else "نامشخص"}")
                         appendLine("وضعیت شارژ: ${report.battery.getOrNull(1)?.value ?: "نامشخص"}")
                         appendLine("RAM مصرف‌شده: ${report.ramUsedPercent.toInt()}%")
                         appendLine("حافظه داخلی مصرف‌شده: ${report.storageUsedPercent.toInt()}%")
@@ -339,7 +339,7 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit) {
                         Spacer(Modifier.size(16.dp))
                         Column {
                             Text("باتری", color = Muted, fontSize = 13.sp)
-                            Text("${report.batteryPercent}٪", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+                            Text(if (report.batteryPercent in 0..100) "${report.batteryPercent}٪" else "نامشخص", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
                             Text(if (report.charging) "در حال شارژ" else "در حال مصرف", color = if (report.charging) Color(0xFF86EFAC) else Muted, fontSize = 12.sp)
                         }
                     }
@@ -402,7 +402,7 @@ private data class DiagnosticFinding(
 
 private fun buildDiagnosticFindings(report: DiagnosticReport): List<DiagnosticFinding> {
     val findings = mutableListOf<DiagnosticFinding>()
-    if (report.batteryPercent <= 15) findings += DiagnosticFinding(
+    if (report.batteryPercent in 0..15) findings += DiagnosticFinding(
         "شارژ باتری پایین است", "هشدار",
         "سطح شارژ فعلی ${report.batteryPercent}٪ است.",
         "در صورت امکان گوشی را به شارژر استاندارد وصل کن.", 1
@@ -500,9 +500,10 @@ private fun HistoryGraph(title: String, values: List<Float>, lineColor: Color) {
 
 @Composable
 private fun BatteryGraphic(percent: Int, charging: Boolean) {
+    val safePercent = percent.coerceIn(0, 100)
     val fill = when {
-        percent <= 15 -> Color(0xFFF87171)
-        percent <= 35 -> Color(0xFFFBBF24)
+        safePercent <= 15 -> Color(0xFFF87171)
+        safePercent <= 35 -> Color(0xFFFBBF24)
         else -> Color(0xFF4ADE80)
     }
     Canvas(Modifier.size(width = 142.dp, height = 66.dp)) {
@@ -511,7 +512,7 @@ private fun BatteryGraphic(percent: Int, charging: Boolean) {
         val top = (size.height - bodyHeight) / 2f
         drawRoundRect(Color(0xFF8293A8), Offset(0f, top), Size(bodyWidth, bodyHeight),
             cornerRadius = CornerRadius(12f), style = Stroke(width = 4f))
-        val innerWidth = (bodyWidth - 12f).coerceAtLeast(0f) * (percent / 100f)
+        val innerWidth = (bodyWidth - 12f).coerceAtLeast(0f) * (safePercent / 100f)
         if (innerWidth > 0f) {
             drawRoundRect(fill, Offset(6f, top + 6f), Size(innerWidth, bodyHeight - 12f),
                 cornerRadius = CornerRadius(7f))
