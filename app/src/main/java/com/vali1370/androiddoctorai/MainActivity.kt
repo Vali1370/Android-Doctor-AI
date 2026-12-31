@@ -6,6 +6,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.hardware.Sensor
 import android.hardware.SensorManager
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
@@ -37,9 +39,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -53,6 +57,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.delay
 import java.util.Locale
 
@@ -202,7 +207,7 @@ object DeviceDiagnostics {
             notes = listOf(
                 "مقادیر باتری، RAM، فضای ذخیره‌سازی و وضعیت حرارتی هر دو ثانیه تازه‌سازی می‌شوند.",
                 "Android دسترسی به همه جزئیات سخت‌افزار، فرکانس و مصرف دقیق CPU یا ظرفیت واقعی باتری را برای همه برنامه‌ها نمی‌دهد.",
-                "حسگرهای فهرست‌شده شناسایی می‌شوند؛ خواندن پیوسته داده حسگرها در این نسخه فعال نیست.",
+                "خوانش زنده شتاب‌سنج، ژیروسکوپ، نور و مجاورت در صورت وجود سخت‌افزار فعال است؛ مقدارها خام هستند و تفسیر پزشکی یا تشخیص قطعی نیستند.",
                 "هیچ فایل یا تنظیم سیستمی تغییر داده نمی‌شود."
             ),
             updatedAt = System.currentTimeMillis()
@@ -278,7 +283,9 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit) {
         items(report.memory) { InfoCard(it) }
         item { Header("پردازنده و دما") }
         items(report.cpu) { InfoCard(it) }
-        item { Header("حسگرها (${report.sensors.size})") }
+        item { Header("خوانش زنده سنسورها") }
+        item { SensorLivePanel() }
+        item { Header("فهرست حسگرهای شناسایی‌شده (${report.sensors.size})") }
         items(report.sensors) { InfoCard(it) }
         item {
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF332B1D))) {
@@ -338,6 +345,57 @@ private fun LiveMeter(title: String, percent: Float, value: String) {
                 else -> Color(0xFF38BDF8)
             }
             drawRoundRect(color, size = Size(size.width * fraction, size.height), cornerRadius = radius)
+        }
+    }
+}
+
+
+@Composable
+private fun SensorLivePanel() {
+    val context = LocalContext.current
+    val sensorManager = remember(context) {
+        context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+    }
+    val readings = remember { mutableStateMapOf<Int, String>() }
+    val sensorTypes = listOf(
+        Sensor.TYPE_ACCELEROMETER to "شتاب‌سنج (m/s²)",
+        Sensor.TYPE_GYROSCOPE to "ژیروسکوپ (rad/s)",
+        Sensor.TYPE_LIGHT to "نور محیط (lux)",
+        Sensor.TYPE_PROXIMITY to "مجاورت (cm)"
+    )
+    DisposableEffect(sensorManager) {
+        val listener = object : SensorEventListener {
+            override fun onSensorChanged(event: SensorEvent) {
+                val values = event.values.take(3).joinToString(" · ") {
+                    String.format(Locale.US, "%.2f", it)
+                }
+                readings[event.sensor.type] = values
+            }
+            override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+        }
+        val registered = sensorTypes.mapNotNull { (type, _) ->
+            sensorManager.getDefaultSensor(type)?.also { sensor ->
+                sensorManager.registerListener(listener, sensor, SensorManager.SENSOR_DELAY_NORMAL)
+            }
+        }
+        onDispose {
+            sensorManager.unregisterListener(listener)
+        }
+    }
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        sensorTypes.forEach { (type, title) ->
+            val sensorExists = sensorManager.getDefaultSensor(type) != null
+            InfoCard(
+                DiagnosticItem(
+                    title,
+                    when {
+                        !sensorExists -> "این حسگر در دستگاه شناسایی نشد"
+                        readings[type] != null -> readings[type]!!
+                        else -> "در انتظار داده حسگر…"
+                    },
+                    "داده خام حسگر؛ ممکن است با توجه به سخت‌افزار و سازنده متفاوت باشد."
+                )
+            )
         }
     }
 }
