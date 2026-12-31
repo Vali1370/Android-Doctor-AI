@@ -408,7 +408,7 @@ private fun buildDiagnosticFindings(report: DiagnosticReport): List<DiagnosticFi
         "در صورت امکان گوشی را به شارژر استاندارد وصل کن.", 1
     )
     val temperatureText = report.battery.firstOrNull { it.title == "دمای باتری" }?.value.orEmpty()
-    val batteryTemp = Regex("""([0-9]+(?:\\.[0-9]+)?)""").find(temperatureText)?.groupValues?.getOrNull(1)?.toFloatOrNull()
+    val batteryTemp = Regex("""([0-9]+(?:\.[0-9]+)?)""").find(temperatureText)?.groupValues?.getOrNull(1)?.toFloatOrNull()
     if (batteryTemp != null && batteryTemp >= 55f) findings += DiagnosticFinding(
         "دمای باتری بسیار بالا است", "بحرانی",
         "دمای گزارش‌شده باتری ${temperatureText} است.",
