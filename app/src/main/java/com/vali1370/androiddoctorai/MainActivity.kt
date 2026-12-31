@@ -9,6 +9,8 @@ import android.hardware.SensorManager
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.os.BatteryManager
+import android.os.Vibrator
+import android.os.VibrationEffect
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
@@ -378,6 +380,8 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit) {
         items(report.memory) { InfoCard(it) }
         item { Header("پردازنده و دما") }
         items(report.cpu) { InfoCard(it) }
+        item { Header("تست‌های سریع سخت‌افزار") }
+        item { HardwareQuickTests() }
         item { Header("خوانش زنده سنسورها") }
         item { SensorLivePanel() }
         item { Header("فهرست حسگرهای شناسایی‌شده (${report.sensors.size})") }
@@ -595,6 +599,77 @@ private fun SensorLivePanel() {
                     },
                     "داده خام حسگر؛ ممکن است با توجه به سخت‌افزار و سازنده متفاوت باشد."
                 )
+            )
+        }
+    }
+}
+
+@Composable
+private fun HardwareQuickTests() {
+    val context = LocalContext.current
+    val vibrator = remember(context) {
+        context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+    }
+    val testColors = listOf(
+        Color.Black, Color.White, Color.Red, Color.Green, Color.Blue,
+        Color(0xFFFF00FF), Color(0xFFFFFF00), Color(0xFF00FFFF)
+    )
+    var colorIndex by remember { mutableStateOf(0) }
+    var vibrationMessage by remember { mutableStateOf("برای اجرای تست، دکمه را بزن.") }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = Panel)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("تست رنگ صفحه‌نمایش", color = Color.White, fontWeight = FontWeight.Bold)
+            Box(
+                modifier = Modifier.fillMaxWidth().height(112.dp)
+                    .background(testColors[colorIndex], RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "رنگ ${colorIndex + 1} از ${testColors.size}",
+                    color = if (colorIndex == 1 || colorIndex == 6) Color.Black else Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+            Button(
+                onClick = { colorIndex = (colorIndex + 1) % testColors.size },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("رنگ بعدی")
+            }
+            Text(
+                "رنگ‌ها را برای بررسی چشمی لکه، تغییر رنگ یا ناحیه تاریک مرور کن. تشخیص خودکار پیکسل معیوب انجام نمی‌شود.",
+                color = Muted,
+                fontSize = 12.sp
+            )
+            Spacer(Modifier.height(4.dp))
+            Text("تست لرزش", color = Color.White, fontWeight = FontWeight.Bold)
+            Button(
+                onClick = {
+                    if (vibrator.hasVibrator()) {
+                        vibrator.vibrate(
+                            VibrationEffect.createOneShot(250, VibrationEffect.DEFAULT_AMPLITUDE)
+                        )
+                        vibrationMessage = "فرمان لرزش ۲۵۰ میلی‌ثانیه‌ای ارسال شد؛ عملکرد واقعی را بررسی کن."
+                    } else {
+                        vibrationMessage = "این دستگاه موتور لرزش قابل‌دسترسی گزارش نکرد."
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("اجرای تست لرزش کوتاه")
+            }
+            Text(vibrationMessage, color = Muted, fontSize = 12.sp)
+            Text(
+                "این تست فقط فرمان کوتاه لرزش می‌فرستد و نتیجه فیزیکی را به‌صورت خودکار اندازه‌گیری نمی‌کند.",
+                color = Muted,
+                fontSize = 11.sp
             )
         }
     }
