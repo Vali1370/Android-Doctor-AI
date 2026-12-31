@@ -4,57 +4,86 @@ import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.hardware.Sensor
+import android.hardware.SensorManager
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.PowerManager
 import android.os.StatFs
-import android.hardware.Sensor
-import android.hardware.SensorManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import java.util.Locale
+
+private val Neon = Color(0xFF67E8F9)
+private val Panel = Color(0xFF172235)
+private val Muted = Color(0xFF9FB2C8)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
             var report by remember { mutableStateOf(DeviceDiagnostics.collect(this)) }
+
+            // Poll only public Android APIs; refresh the dashboard every two seconds.
+            LaunchedEffect(Unit) {
+                while (true) {
+                    delay(2_000)
+                    report = DeviceDiagnostics.collect(this@MainActivity)
+                }
+            }
+
             MaterialTheme(colorScheme = darkColorScheme(
-                primary = Color(0xFF67E8F9),
+                primary = Neon,
                 secondary = Color(0xFF8BCEFA),
                 background = Color(0xFF0B1220),
-                surface = Color(0xFF172235)
+                surface = Panel
             )) {
                 Surface(Modifier.fillMaxSize(), color = Color(0xFF0B1220)) {
-                    Dashboard(report)
+                    Dashboard(report) {
+                        report = DeviceDiagnostics.collect(this@MainActivity)
+                    }
                 }
             }
         }
@@ -63,13 +92,18 @@ class MainActivity : ComponentActivity() {
 
 data class DiagnosticItem(val title: String, val value: String, val detail: String = "")
 data class DiagnosticReport(
+    val batteryPercent: Int,
+    val charging: Boolean,
+    val ramUsedPercent: Float,
+    val storageUsedPercent: Float,
     val device: List<DiagnosticItem>,
     val battery: List<DiagnosticItem>,
     val storage: List<DiagnosticItem>,
     val memory: List<DiagnosticItem>,
     val cpu: List<DiagnosticItem>,
     val sensors: List<DiagnosticItem>,
-    val notes: List<String>
+    val notes: List<String>,
+    val updatedAt: Long
 )
 
 object DeviceDiagnostics {
@@ -84,7 +118,7 @@ object DeviceDiagnostics {
         val batteryIntent = context.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
         val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
         val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
-        val percent = if (level >= 0 && scale > 0) (level * 100) / scale else -1
+        val percent = if (level >= 0 && scale > 0) ((level * 100) / scale).coerceIn(0, 100) else 0
         val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
         val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
             status == BatteryManager.BATTERY_STATUS_FULL
@@ -96,16 +130,20 @@ object DeviceDiagnostics {
             BatteryManager.BATTERY_HEALTH_UNSPECIFIED_FAILURE -> "خطای گزارش‌شده"
             else -> "نامشخص"
         }
+        val temperature = batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1)
+            ?.takeIf { it >= 0 }?.let { String.format(Locale.US, "%.1f °C", it / 10.0) } ?: "نامشخص"
         val battery = listOf(
-            DiagnosticItem("شارژ باتری", if (percent >= 0) "$percent٪" else "نامشخص"),
+            DiagnosticItem("شارژ باتری", "$percent٪"),
             DiagnosticItem("وضعیت شارژ", if (charging) "در حال شارژ / کامل" else "در حال تخلیه"),
             DiagnosticItem("سلامت گزارش‌شده", health, "گزارش سیستم‌عامل است؛ تست ظرفیت واقعی باتری نیست."),
-            DiagnosticItem("دمای باتری", batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1)?.takeIf { it >= 0 }?.let { "${it / 10.0} °C" } ?: "نامشخص")
+            DiagnosticItem("دمای باتری", temperature)
         )
 
         val stat = StatFs(Environment.getDataDirectory().path)
-        val total = stat.totalBytes
-        val free = stat.availableBytes
+        val total = stat.totalBytes.coerceAtLeast(1L)
+        val free = stat.availableBytes.coerceAtLeast(0L)
+        val usedStoragePercent = (((total - free).coerceAtLeast(0L).toDouble() / total) * 100.0)
+            .toFloat().coerceIn(0f, 100f)
         val storage = listOf(
             DiagnosticItem("حافظه داخلی کل", formatBytes(total)),
             DiagnosticItem("فضای آزاد", formatBytes(free)),
@@ -115,10 +153,14 @@ object DeviceDiagnostics {
         val manager = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
         val memoryInfo = ActivityManager.MemoryInfo()
         manager.getMemoryInfo(memoryInfo)
+        val totalRam = memoryInfo.totalMem.coerceAtLeast(1L)
+        val usedRam = (totalRam - memoryInfo.availMem).coerceAtLeast(0L)
+        val usedRamPercent = (usedRam.toDouble() / totalRam * 100.0).toFloat().coerceIn(0f, 100f)
         val memory = listOf(
-            DiagnosticItem("RAM در دسترس سیستم", formatBytes(memoryInfo.availMem)),
-            DiagnosticItem("وضعیت کمبود RAM", if (memoryInfo.lowMemory) "هشدار سیستم فعال است" else "عادی"),
-            DiagnosticItem("آستانه کمبود حافظه", formatBytes(memoryInfo.threshold))
+            DiagnosticItem("RAM کل (تقریبی)", formatBytes(totalRam)),
+            DiagnosticItem("RAM مصرف‌شده سیستم", formatBytes(usedRam)),
+            DiagnosticItem("RAM در دسترس", formatBytes(memoryInfo.availMem)),
+            DiagnosticItem("وضعیت کمبود RAM", if (memoryInfo.lowMemory) "هشدار سیستم فعال است" else "عادی")
         )
 
         val cpu = mutableListOf(
@@ -147,12 +189,23 @@ object DeviceDiagnostics {
         }
 
         return DiagnosticReport(
-            device, battery, storage, memory, cpu, sensors,
-            listOf(
-                "این نسخه فقط اطلاعاتی را می‌خواند که APIهای عادی اندروید ارائه می‌کنند.",
-                "فایل‌های محافظت‌شده سیستم و ظرفیت واقعی باتری از این روش قابل سنجش نیستند.",
-                "هیچ فایلی حذف یا تغییر داده نمی‌شود و تعمیر خودکار انجام نمی‌شود."
-            )
+            batteryPercent = percent,
+            charging = charging,
+            ramUsedPercent = usedRamPercent,
+            storageUsedPercent = usedStoragePercent,
+            device = device,
+            battery = battery,
+            storage = storage,
+            memory = memory,
+            cpu = cpu,
+            sensors = sensors,
+            notes = listOf(
+                "مقادیر باتری، RAM، فضای ذخیره‌سازی و وضعیت حرارتی هر دو ثانیه تازه‌سازی می‌شوند.",
+                "Android دسترسی به همه جزئیات سخت‌افزار، فرکانس و مصرف دقیق CPU یا ظرفیت واقعی باتری را برای همه برنامه‌ها نمی‌دهد.",
+                "حسگرهای فهرست‌شده شناسایی می‌شوند؛ خواندن پیوسته داده حسگرها در این نسخه فعال نیست.",
+                "هیچ فایل یا تنظیم سیستمی تغییر داده نمی‌شود."
+            ),
+            updatedAt = System.currentTimeMillis()
         )
     }
 
@@ -170,20 +223,23 @@ object DeviceDiagnostics {
 }
 
 @Composable
-fun Dashboard(report: DiagnosticReport) {
+fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 18.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item {
-            Text("Android Doctor AI", color = Color(0xFF67E8F9), fontSize = 25.sp, fontWeight = FontWeight.Bold)
-            Text("دستیار عیب‌یابی گوشی اندرویدی", color = Color.LightGray, fontSize = 14.sp)
-            Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = { report = DeviceDiagnostics.collect(this@MainActivity) },
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Text("اسکن دوباره دستگاه")
+            Text("Android Doctor AI", color = Neon, fontSize = 25.sp, fontWeight = FontWeight.Bold)
+            Text("نمای زنده سلامت قطعات گوشی", color = Color.LightGray, fontSize = 14.sp)
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).background(Color(0xFF4ADE80), RoundedCornerShape(50)))
+                Text("  پایش زنده · به‌روزرسانی هر ۲ ثانیه", color = Color(0xFF86EFAC), fontSize = 12.sp)
+            }
+            Text("آخرین به‌روزرسانی: ${String.format(Locale.US, "%tT", report.updatedAt)}",
+                color = Muted, fontSize = 11.sp)
+            Button(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) {
+                Text("اسکن فوری")
             }
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF123047))) {
                 Column(Modifier.padding(14.dp)) {
@@ -192,13 +248,33 @@ fun Dashboard(report: DiagnosticReport) {
                 }
             }
         }
+
+        item { Header("نمای گرافیکی زنده قطعات") }
+        item {
+            Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+                Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        BatteryGraphic(report.batteryPercent, report.charging)
+                        Spacer(Modifier.size(16.dp))
+                        Column {
+                            Text("باتری", color = Muted, fontSize = 13.sp)
+                            Text("${report.batteryPercent}٪", color = Color.White, fontSize = 27.sp, fontWeight = FontWeight.Bold)
+                            Text(if (report.charging) "در حال شارژ" else "در حال مصرف", color = if (report.charging) Color(0xFF86EFAC) else Muted, fontSize = 12.sp)
+                        }
+                    }
+                    LiveMeter("مصرف RAM", report.ramUsedPercent, "${report.ramUsedPercent.toInt()}٪")
+                    LiveMeter("حافظه داخلی استفاده‌شده", report.storageUsedPercent, "${report.storageUsedPercent.toInt()}٪")
+                }
+            }
+        }
+
         item { Header("مشخصات دستگاه") }
         items(report.device) { InfoCard(it) }
-        item { Header("باتری") }
+        item { Header("جزئیات باتری") }
         items(report.battery) { InfoCard(it) }
-        item { Header("حافظه داخلی") }
+        item { Header("جزئیات حافظه داخلی") }
         items(report.storage) { InfoCard(it) }
-        item { Header("حافظه RAM") }
+        item { Header("جزئیات RAM") }
         items(report.memory) { InfoCard(it) }
         item { Header("پردازنده و دما") }
         items(report.cpu) { InfoCard(it) }
@@ -217,18 +293,68 @@ fun Dashboard(report: DiagnosticReport) {
 }
 
 @Composable
+private fun BatteryGraphic(percent: Int, charging: Boolean) {
+    val fill = when {
+        percent <= 15 -> Color(0xFFF87171)
+        percent <= 35 -> Color(0xFFFBBF24)
+        else -> Color(0xFF4ADE80)
+    }
+    Canvas(Modifier.size(width = 142.dp, height = 66.dp)) {
+        val bodyWidth = size.width * 0.88f
+        val bodyHeight = size.height * 0.72f
+        val top = (size.height - bodyHeight) / 2f
+        drawRoundRect(Color(0xFF8293A8), Offset(0f, top), Size(bodyWidth, bodyHeight),
+            cornerRadius = CornerRadius(12f), style = Stroke(width = 4f))
+        val innerWidth = (bodyWidth - 12f).coerceAtLeast(0f) * (percent / 100f)
+        if (innerWidth > 0f) {
+            drawRoundRect(fill, Offset(6f, top + 6f), Size(innerWidth, bodyHeight - 12f),
+                cornerRadius = CornerRadius(7f))
+        }
+        drawRoundRect(Color(0xFF8293A8), Offset(bodyWidth + 3f, size.height * 0.36f),
+            Size(size.width - bodyWidth - 3f, size.height * 0.28f), cornerRadius = CornerRadius(4f))
+        if (charging) {
+            drawLine(Color.White, Offset(bodyWidth * 0.48f, top + 9f),
+                Offset(bodyWidth * 0.42f, top + bodyHeight * 0.52f), strokeWidth = 4f, cap = StrokeCap.Round)
+            drawLine(Color.White, Offset(bodyWidth * 0.42f, top + bodyHeight * 0.52f),
+                Offset(bodyWidth * 0.55f, top + bodyHeight - 8f), strokeWidth = 4f, cap = StrokeCap.Round)
+        }
+    }
+}
+
+@Composable
+private fun LiveMeter(title: String, percent: Float, value: String) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(title, color = Muted, fontSize = 13.sp)
+            Text(value, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        }
+        Canvas(Modifier.fillMaxWidth().height(13.dp)) {
+            val radius = CornerRadius(size.height / 2f)
+            drawRoundRect(Color(0xFF334155), size = size, cornerRadius = radius)
+            val fraction = (percent / 100f).coerceIn(0f, 1f)
+            val color = when {
+                fraction >= 0.85f -> Color(0xFFF87171)
+                fraction >= 0.65f -> Color(0xFFFBBF24)
+                else -> Color(0xFF38BDF8)
+            }
+            drawRoundRect(color, size = Size(size.width * fraction, size.height), cornerRadius = radius)
+        }
+    }
+}
+
+@Composable
 private fun Header(title: String) {
-    Text(title, color = Color(0xFF67E8F9), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+    Text(title, color = Neon, fontSize = 18.sp, fontWeight = FontWeight.Bold)
 }
 
 @Composable
 fun InfoCard(item: DiagnosticItem) {
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFF172235))
+        colors = CardDefaults.cardColors(containerColor = Panel)
     ) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(item.title, color = Color(0xFFB8C7D9), fontSize = 13.sp)
+            Text(item.title, color = Muted, fontSize = 13.sp)
             Text(item.value, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
             if (item.detail.isNotBlank()) Text(item.detail, color = Color(0xFF8FA3BA), fontSize = 11.sp)
         }
