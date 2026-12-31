@@ -8,6 +8,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.PowerManager
 import android.os.StatFs
 import android.hardware.Sensor
 import android.hardware.SensorManager
@@ -66,6 +67,7 @@ data class DiagnosticReport(
     val battery: List<DiagnosticItem>,
     val storage: List<DiagnosticItem>,
     val memory: List<DiagnosticItem>,
+    val cpu: List<DiagnosticItem>,
     val sensors: List<DiagnosticItem>,
     val notes: List<String>
 )
@@ -97,7 +99,8 @@ object DeviceDiagnostics {
         val battery = listOf(
             DiagnosticItem("شارژ باتری", if (percent >= 0) "$percent٪" else "نامشخص"),
             DiagnosticItem("وضعیت شارژ", if (charging) "در حال شارژ / کامل" else "در حال تخلیه"),
-            DiagnosticItem("سلامت گزارش‌شده", health, "گزارش سیستم‌عامل است؛ تست ظرفیت واقعی باتری نیست.")
+            DiagnosticItem("سلامت گزارش‌شده", health, "گزارش سیستم‌عامل است؛ تست ظرفیت واقعی باتری نیست."),
+            DiagnosticItem("دمای باتری", batteryIntent?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1)?.takeIf { it >= 0 }?.let { "${it / 10.0} °C" } ?: "نامشخص")
         )
 
         val stat = StatFs(Environment.getDataDirectory().path)
@@ -117,6 +120,26 @@ object DeviceDiagnostics {
             DiagnosticItem("وضعیت کمبود RAM", if (memoryInfo.lowMemory) "هشدار سیستم فعال است" else "عادی"),
             DiagnosticItem("آستانه کمبود حافظه", formatBytes(memoryInfo.threshold))
         )
+
+        val cpu = mutableListOf(
+            DiagnosticItem("تعداد هسته‌های قابل مشاهده", Runtime.getRuntime().availableProcessors().toString()),
+            DiagnosticItem("معماری پردازنده", Build.SUPPORTED_ABIS.joinToString(", ")),
+            DiagnosticItem("نسخه سخت‌افزار", Build.HARDWARE.ifBlank { "نامشخص" })
+        )
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+            val thermal = when (powerManager.currentThermalStatus) {
+                PowerManager.THERMAL_STATUS_NONE -> "عادی"
+                PowerManager.THERMAL_STATUS_LIGHT -> "گرمای کم"
+                PowerManager.THERMAL_STATUS_MODERATE -> "گرمای متوسط"
+                PowerManager.THERMAL_STATUS_SEVERE -> "گرمای زیاد"
+                PowerManager.THERMAL_STATUS_CRITICAL -> "بحرانی"
+                PowerManager.THERMAL_STATUS_EMERGENCY -> "اضطراری"
+                PowerManager.THERMAL_STATUS_SHUTDOWN -> "خاموشی حرارتی"
+                else -> "نامشخص"
+            }
+            cpu.add(DiagnosticItem("وضعیت حرارتی سیستم", thermal))
+        }
 
         val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
         val sensors = sensorManager.getSensorList(Sensor.TYPE_ALL).map { sensor ->
