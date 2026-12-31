@@ -147,7 +147,7 @@ object DeviceDiagnostics {
         }
 
         return DiagnosticReport(
-            device, battery, storage, memory, sensors,
+            device, battery, storage, memory, cpu, sensors,
             listOf(
                 "این نسخه فقط اطلاعاتی را می‌خواند که APIهای عادی اندروید ارائه می‌کنند.",
                 "فایل‌های محافظت‌شده سیستم و ظرفیت واقعی باتری از این روش قابل سنجش نیستند.",
@@ -200,6 +200,8 @@ fun Dashboard(report: DiagnosticReport) {
         items(report.storage) { InfoCard(it) }
         item { Header("حافظه RAM") }
         items(report.memory) { InfoCard(it) }
+        item { Header("پردازنده و دما") }
+        items(report.cpu) { InfoCard(it) }
         item { Header("حسگرها (${report.sensors.size})") }
         items(report.sensors) { InfoCard(it) }
         item {
