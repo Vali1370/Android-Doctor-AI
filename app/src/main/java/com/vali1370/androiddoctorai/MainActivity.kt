@@ -758,6 +758,17 @@ private fun HardwareQuickTests() {
 
 @Composable
 private fun CameraQuickTest() {
+    val context = LocalContext.current
+    val packageManager = context.packageManager
+    val hasRearCamera = remember(context) {
+        packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA)
+    }
+    val hasFrontCamera = remember(context) {
+        packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FRONT)
+    }
+    val hasCameraFlash = remember(context) {
+        packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_FLASH)
+    }
     var status by remember { mutableStateOf("با زدن دکمه، برنامه دوربین پیش‌فرض گوشی باز می‌شود؛ یک عکس آزمایشی بگیر.") }
     var busy by remember { mutableStateOf(false) }
     val cameraLauncher = rememberLauncherForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
@@ -771,6 +782,11 @@ private fun CameraQuickTest() {
     Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel)) {
         Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("تست دوربین", color = Color.White, fontWeight = FontWeight.Bold)
+            Text(
+                "قابلیت‌های اعلام‌شده دستگاه: دوربین اصلی ${if (hasRearCamera) "شناسایی‌شده" else "گزارش نشده"} · دوربین جلو ${if (hasFrontCamera) "شناسایی‌شده" else "گزارش نشده"} · فلش ${if (hasCameraFlash) "گزارش‌شده" else "گزارش نشده"}",
+                color = Muted,
+                fontSize = 12.sp
+            )
             Button(onClick = {
                 try {
                     busy = true
@@ -784,7 +800,7 @@ private fun CameraQuickTest() {
                 Text(if (busy) "در انتظار دوربین…" else "باز کردن دوربین و گرفتن عکس آزمایشی")
             }
             Text(status, color = Muted, fontSize = 12.sp)
-            Text("این تست از برنامه دوربین نصب‌شده روی گوشی کمک می‌گیرد و به مجوز CAMERA در این برنامه نیاز ندارد. دریافت تصویر، مسیر پایه دوربین را بررسی می‌کند؛ کیفیت لنز، فوکوس، فلش و همه دوربین‌ها را جداگانه تأیید نمی‌کند.", color = Muted, fontSize = 11.sp)
+            Text("اطلاعات بالا فقط قابلیت‌های اعلام‌شده به Android را نشان می‌دهد و سلامت فیزیکی را ثابت نمی‌کند. این تست از برنامه دوربین نصب‌شده روی گوشی کمک می‌گیرد و به مجوز CAMERA در این برنامه نیاز ندارد. دریافت تصویر، مسیر پایه دوربین را بررسی می‌کند؛ کیفیت لنز، فوکوس و عملکرد جداگانه همه دوربین‌ها را تأیید نمی‌کند.", color = Muted, fontSize = 11.sp)
         }
     }
 }
