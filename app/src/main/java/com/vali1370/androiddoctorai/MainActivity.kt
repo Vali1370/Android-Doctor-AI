@@ -230,6 +230,7 @@ object DeviceDiagnostics {
 
 @Composable
 fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit) {
+    val context = LocalContext.current
     val batteryHistory = remember { mutableStateListOf<Float>() }
     val ramHistory = remember { mutableStateListOf<Float>() }
     val storageHistory = remember { mutableStateListOf<Float>() }
@@ -259,6 +260,30 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit) {
                 color = Muted, fontSize = 11.sp)
             Button(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) {
                 Text("اسکن فوری")
+            }
+            Button(
+                onClick = {
+                    val summary = buildString {
+                        appendLine("گزارش Android Doctor AI")
+                        appendLine("دستگاه: ${report.device.firstOrNull()?.value ?: "نامشخص"}")
+                        appendLine("باتری: ${report.batteryPercent}%")
+                        appendLine("وضعیت شارژ: ${report.battery.getOrNull(1)?.value ?: "نامشخص"}")
+                        appendLine("RAM مصرف‌شده: ${report.ramUsedPercent.toInt()}%")
+                        appendLine("حافظه داخلی مصرف‌شده: ${report.storageUsedPercent.toInt()}%")
+                        appendLine("زمان گزارش: ${String.format(Locale.US, "%tF %tT", report.updatedAt, report.updatedAt)}")
+                        appendLine()
+                        appendLine("این گزارش از APIهای عمومی اندروید تهیه شده و جایگزین تست تخصصی سخت‌افزار نیست.")
+                    }
+                    val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "text/plain"
+                        putExtra(Intent.EXTRA_SUBJECT, "گزارش سلامت گوشی")
+                        putExtra(Intent.EXTRA_TEXT, summary)
+                    }
+                    context.startActivity(Intent.createChooser(sendIntent, "اشتراک گزارش"))
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("اشتراک گزارش عیب‌یابی")
             }
             Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF123047))) {
                 Column(Modifier.padding(14.dp)) {
