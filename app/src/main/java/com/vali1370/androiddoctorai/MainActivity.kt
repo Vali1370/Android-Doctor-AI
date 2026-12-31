@@ -468,6 +468,7 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit) {
         item { Header("خوانش زنده سنسورها") }
         item { SensorLivePanel() }
         item { ProximityQuickTest() }
+        item { MotionSensorQuickTest() }
         item { Header("فهرست حسگرهای شناسایی‌شده (${report.sensors.size})") }
         items(report.sensors) { InfoCard(it) }
         item {
@@ -765,6 +766,94 @@ private fun ProximityQuickTest() {
         }
     }
 }
+
+
+@Composable
+private fun MotionSensorQuickTest() {
+    val context = LocalContext.current
+    val sensorManager = remember(context) {
+        context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+    }
+    val accelerometer = remember(sensorManager) {
+        sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+    }
+    val gyroscope = remember(sensorManager) {
+        sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+    }
+    var testing by remember { mutableStateOf(false) }
+    var acceleration by remember { mutableStateOf("هنوز داده‌ای دریافت نشده") }
+    var rotation by remember { mutableStateOf("هنوز داده‌ای دریافت نشده") }
+    var accelerationMagnitude by remember { mutableStateOf("—") }
+
+    DisposableEffect(sensorManager, accelerometer, gyroscope, testing) {
+        if (testing) {
+            val listener = object : SensorEventListener {
+                override fun onSensorChanged(event: SensorEvent) {
+                    val x = event.values.getOrNull(0) ?: return
+                    val y = event.values.getOrNull(1) ?: return
+                    val z = event.values.getOrNull(2) ?: return
+                    val formatted = String.format(
+                        Locale.US, "X: %.2f · Y: %.2f · Z: %.2f", x, y, z
+                    )
+                    if (event.sensor.type == Sensor.TYPE_ACCELEROMETER) {
+                        acceleration = formatted
+                        val magnitude = kotlin.math.sqrt(x * x + y * y + z * z)
+                        accelerationMagnitude = String.format(Locale.US, "%.2f m/s²", magnitude)
+                    } else if (event.sensor.type == Sensor.TYPE_GYROSCOPE) {
+                        rotation = formatted
+                    }
+                }
+                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+            }
+            accelerometer?.let {
+                sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_UI)
+            }
+            gyroscope?.let {
+                sensorManager.registerListener(listener, it, SensorManager.SENSOR_DELAY_UI)
+            }
+            onDispose { sensorManager.unregisterListener(listener) }
+        } else {
+            onDispose { }
+        }
+    }
+
+    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel)) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("تست حرکتی شتاب‌سنج و ژیروسکوپ", color = Color.White, fontWeight = FontWeight.Bold)
+            Text(
+                "شتاب‌سنج: \${if (accelerometer != null) "شناسایی شد" else "در دسترس نیست"} · ژیروسکوپ: \${if (gyroscope != null) "شناسایی شد" else "در دسترس نیست"}",
+                color = Muted, fontSize = 12.sp
+            )
+            Button(
+                onClick = {
+                    testing = !testing
+                    if (testing) {
+                        acceleration = "در انتظار داده…"
+                        rotation = "در انتظار داده…"
+                    }
+                },
+                enabled = accelerometer != null || gyroscope != null,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (testing) "توقف تست حرکتی" else "شروع تست حرکتی")
+            }
+            Text("شتاب‌سنج (m/s²)", color = Neon, fontWeight = FontWeight.SemiBold)
+            Text(acceleration, color = Color.White, fontSize = 13.sp)
+            Text("اندازه شتاب", color = Muted, fontSize = 12.sp)
+            Text(accelerationMagnitude, color = Color.White, fontSize = 13.sp)
+            Text("ژیروسکوپ (rad/s)", color = Neon, fontWeight = FontWeight.SemiBold)
+            Text(rotation, color = Color.White, fontSize = 13.sp)
+            Text(
+                "گوشی را آرام در جهت‌های مختلف حرکت بده و تغییر محورهای X/Y/Z را ببین. این بررسی فقط واکنش حسگر را می‌سنجد و کالیبراسیون دقیق یا سلامت قطعی سخت‌افزار را تأیید نمی‌کند.",
+                color = Muted, fontSize = 11.sp
+            )
+        }
+    }
+}
+
 
 @Composable
 private fun HardwareQuickTests() {
