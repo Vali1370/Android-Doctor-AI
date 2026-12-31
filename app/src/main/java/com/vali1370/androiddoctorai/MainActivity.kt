@@ -38,6 +38,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -623,6 +625,7 @@ private fun HardwareQuickTests() {
         Color(0xFFFF00FF), Color(0xFFFFFF00), Color(0xFF00FFFF)
     )
     var colorIndex by remember { mutableStateOf(0) }
+    var showFullScreenTest by remember { mutableStateOf(false) }
     var vibrationMessage by remember { mutableStateOf("برای اجرای تست، دکمه را بزن.") }
 
     Card(
@@ -634,6 +637,12 @@ private fun HardwareQuickTests() {
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text("تست رنگ صفحه‌نمایش", color = Color.White, fontWeight = FontWeight.Bold)
+            Button(
+                onClick = { showFullScreenTest = true },
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text("شروع تست تمام‌صفحه نمایشگر")
+            }
             Box(
                 modifier = Modifier.fillMaxWidth().height(112.dp)
                     .background(testColors[colorIndex], RoundedCornerShape(10.dp)),
@@ -692,6 +701,34 @@ private fun HardwareQuickTests() {
                 color = Muted,
                 fontSize = 11.sp
             )
+        }
+    }
+    if (showFullScreenTest) {
+        Dialog(
+            onDismissRequest = { showFullScreenTest = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Column(
+                modifier = Modifier.fillMaxSize().background(testColors[colorIndex]).padding(24.dp),
+                verticalArrangement = Arrangement.SpaceBetween,
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    "تست تمام‌صفحه نمایشگر · رنگ ${colorIndex + 1} از ${testColors.size}",
+                    color = if (colorIndex == 1 || colorIndex == 6) Color.Black else Color.White,
+                    fontWeight = FontWeight.Bold
+                )
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Button(
+                        onClick = { colorIndex = (colorIndex + 1) % testColors.size },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("رنگ بعدی") }
+                    Button(
+                        onClick = { showFullScreenTest = false },
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("پایان تست") }
+                }
+            }
         }
     }
 }
