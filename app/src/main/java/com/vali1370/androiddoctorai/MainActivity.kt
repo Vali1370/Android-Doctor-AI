@@ -467,6 +467,7 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit) {
         item { MicrophoneQuickTest() }
         item { Header("خوانش زنده سنسورها") }
         item { SensorLivePanel() }
+        item { ProximityQuickTest() }
         item { Header("فهرست حسگرهای شناسایی‌شده (${report.sensors.size})") }
         items(report.sensors) { InfoCard(it) }
         item {
@@ -684,6 +685,82 @@ private fun SensorLivePanel() {
                     },
                     "داده خام حسگر؛ ممکن است با توجه به سخت‌افزار و سازنده متفاوت باشد."
                 )
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProximityQuickTest() {
+    val context = LocalContext.current
+    val sensorManager = remember(context) {
+        context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
+    }
+    val proximity = remember(sensorManager) {
+        sensorManager.getDefaultSensor(Sensor.TYPE_PROXIMITY)
+    }
+    var testing by remember { mutableStateOf(false) }
+    var status by remember {
+        mutableStateOf(
+            if (proximity == null) "حسگر مجاورت در این دستگاه شناسایی نشد."
+            else "برای شروع، تست را فعال کن و دستت را جلوی حسگر بالای گوشی ببر."
+        )
+    }
+
+    DisposableEffect(sensorManager, proximity, testing) {
+        if (testing && proximity != null) {
+            val listener = object : SensorEventListener {
+                override fun onSensorChanged(event: SensorEvent) {
+                    val distance = event.values.firstOrNull() ?: return
+                    val near = distance < proximity.maximumRange
+                    status = if (near) {
+                        "نزدیک تشخیص داده شد · مقدار خام: ${String.format(Locale.US, "%.2f", distance)} cm"
+                    } else {
+                        "مانعی نزدیک حسگر نیست · مقدار خام: ${String.format(Locale.US, "%.2f", distance)} cm"
+                    }
+                }
+
+                override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+            }
+            sensorManager.registerListener(listener, proximity, SensorManager.SENSOR_DELAY_NORMAL)
+            onDispose { sensorManager.unregisterListener(listener) }
+        } else {
+            onDispose { }
+        }
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = Panel)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("تست واکنش حسگر مجاورت", color = Color.White, fontWeight = FontWeight.Bold)
+            Button(
+                onClick = {
+                    if (proximity == null) {
+                        status = "حسگر مجاورت در این دستگاه شناسایی نشد."
+                    } else {
+                        testing = !testing
+                        status = if (!testing) {
+                            "تست متوقف شد."
+                        } else {
+                            "در حال گوش‌دادن؛ دستت را چند سانتی‌متر جلوی حسگر بالای گوشی بگیر."
+                        }
+                    }
+                },
+                enabled = proximity != null,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (testing) "توقف تست مجاورت" else "شروع تست مجاورت")
+            }
+            Text(status, color = Muted, fontSize = 12.sp)
+            Text(
+                "این تست فقط تغییر خروجی حسگر را هنگام نزدیک و دور کردن دست نمایش می‌دهد؛ محل حسگر و رفتار آن ممکن است بین مدل‌ها متفاوت باشد.",
+                color = Muted,
+                fontSize = 11.sp
             )
         }
     }
