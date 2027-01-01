@@ -15,6 +15,11 @@ import android.media.AudioManager
 import android.media.MediaRecorder
 import android.media.MediaPlayer
 import android.net.Uri
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.os.Handler
+import android.os.Looper
 import android.media.ToneGenerator
 import android.os.BatteryManager
 import android.os.Vibrator
@@ -468,6 +473,8 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit) {
         items(report.memory) { InfoCard(it) }
         item { Header("پردازنده و دما") }
         items(report.cpu) { InfoCard(it) }
+        item { Header("وضعیت اتصال شبکه") }
+        item { NetworkQuickTest() }
         item { Header("تست‌های سریع سخت‌افزار") }
         item { HardwareQuickTests() }
         item { CameraQuickTest() }
@@ -1254,6 +1261,89 @@ private fun MicrophoneQuickTest() {
             Text(status, color = Muted, fontSize = 12.sp)
             Text(
                 "با زدن دکمه، اندروید مجوز میکروفون را درخواست می‌کند. نمونه فقط موقتاً در حافظه کش برنامه نگهداری و پس از تست حذف می‌شود؛ چیزی ارسال یا ذخیره دائمی نمی‌شود.",
+                color = Muted,
+                fontSize = 11.sp
+            )
+        }
+    }
+}
+
+private fun describeNetwork(capabilities: NetworkCapabilities?): String {
+    if (capabilities == null) return "اطلاعات شبکهٔ فعال در دسترس نیست."
+    val transports = buildList {
+        if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) add("Wi‑Fi")
+        if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) add("اینترنت موبایل")
+        if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) add("اترنت")
+        if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) add("VPN")
+        if (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_BLUETOOTH)) add("بلوتوث")
+    }
+    val connection = if (transports.isEmpty()) "نوع اتصال نامشخص" else transports.joinToString("، ")
+    val internet = when {
+        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL) ->
+            "شبکه نیازمند ورود یا تأیید در صفحهٔ ورود است."
+        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) ->
+            "دسترسی اینترنت توسط Android تأیید شده است."
+        capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ->
+            "شبکه قابلیت اینترنت را اعلام می‌کند، اما دسترسی واقعی تأیید نشده است."
+        else -> "دسترسی اینترنت گزارش نشده است."
+    }
+    return "$connection · $internet"
+}
+
+@Composable
+private fun NetworkQuickTest() {
+    val context = LocalContext.current
+    val connectivityManager = remember(context) {
+        context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    }
+    fun currentStatus(): String {
+        val activeNetwork = connectivityManager.activeNetwork
+            ?: return "هیچ شبکهٔ فعالی برای این برنامه گزارش نشده است."
+        return describeNetwork(connectivityManager.getNetworkCapabilities(activeNetwork))
+    }
+    var status by remember(connectivityManager) { mutableStateOf(currentStatus()) }
+
+    DisposableEffect(connectivityManager) {
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                status = describeNetwork(connectivityManager.getNetworkCapabilities(network))
+            }
+
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                status = describeNetwork(networkCapabilities)
+            }
+
+            override fun onLost(network: Network) {
+                status = currentStatus()
+            }
+        }
+        try {
+            connectivityManager.registerDefaultNetworkCallback(
+                callback,
+                Handler(Looper.getMainLooper())
+            )
+            status = currentStatus()
+        } catch (_: Exception) {
+            status = "پایش زندهٔ شبکه در این دستگاه در دسترس نیست."
+        }
+        onDispose {
+            try {
+                connectivityManager.unregisterNetworkCallback(callback)
+            } catch (_: Exception) {
+                // Callback may not have been registered or may already be removed.
+            }
+        }
+    }
+
+    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel)) {
+        Column(
+            Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("اتصال شبکه و اینترنت", color = Color.White, fontWeight = FontWeight.Bold)
+            Text(status, color = Neon, fontSize = 13.sp)
+            Text(
+                "وضعیت اتصال با تغییر شبکه به‌روزرسانی می‌شود. این بررسی سرعت اینترنت، حجم بسته، کیفیت آنتن یا دسترسی تک‌تک برنامه‌ها را اندازه‌گیری نمی‌کند. در اتصال VPN ممکن است نوع شبکهٔ زیرین از Android قابل مشاهده نباشد.",
                 color = Muted,
                 fontSize = 11.sp
             )
