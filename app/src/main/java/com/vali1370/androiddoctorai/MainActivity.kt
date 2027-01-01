@@ -1583,7 +1583,7 @@ private fun RepairUtilitiesPanel() {
                                 (context.externalCacheDir?.let { directorySize(it) } ?: 0L)
                             val internalCleared = context.cacheDir.listFiles()?.count { it.deleteRecursively() } ?: 0
                             val externalCleared = context.externalCacheDir?.listFiles()?.count { it.deleteRecursively() } ?: 0
-                            cacheMessage = "پاک‌سازی انجام شد؛ ${formatBytes(before)} فایل موقت بررسی شد. پوشه‌های حذف‌شده: ${internalCleared + externalCleared}. این مقدار فقط کش خود برنامه است."
+                            cacheMessage = "پاک‌سازی انجام شد؛ ${String.format(Locale.US, "%.1f MB", before / (1024.0 * 1024.0))} فایل موقت بررسی شد. پوشه‌های حذف‌شده: ${internalCleared + externalCleared}. این مقدار فقط کش خود برنامه است."
                             showCacheConfirm = false
                         }) { Text("پاک‌سازی کن") }
                     }
