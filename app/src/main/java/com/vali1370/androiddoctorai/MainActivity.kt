@@ -100,11 +100,16 @@ class MainActivity : ComponentActivity() {
             var report by remember { mutableStateOf<DiagnosticReport?>(null) }
             var scanError by remember { mutableStateOf<String?>(null) }
             var scanInProgress by remember { mutableStateOf(false) }
+            var manualRefreshPending by remember { mutableStateOf(false) }
             val refreshScope = rememberCoroutineScope()
 
-            fun refreshReport() {
-                // Prevent slow devices from starting overlapping two-second scans.
-                if (scanInProgress) return
+            fun refreshReport(force: Boolean = false) {
+                // Periodic refreshes never overlap. A manual tap during a scan queues
+                // exactly one extra scan instead of being silently ignored.
+                if (scanInProgress) {
+                    if (force) manualRefreshPending = true
+                    return
+                }
                 scanInProgress = true
                 refreshScope.launch {
                     try {
@@ -129,6 +134,10 @@ class MainActivity : ComponentActivity() {
                         }
                     } finally {
                         scanInProgress = false
+                        if (manualRefreshPending) {
+                            manualRefreshPending = false
+                            refreshReport()
+                        }
                     }
                 }
             }
@@ -159,7 +168,7 @@ class MainActivity : ComponentActivity() {
                                     fontSize = 12.sp
                                 )
                             }
-                            Dashboard(currentReport, onRefresh = ::refreshReport)
+                            Dashboard(currentReport, onRefresh = { refreshReport(force = true) }, isScanning = scanInProgress)
                         }
                     } else {
                         Column(
@@ -177,7 +186,7 @@ class MainActivity : ComponentActivity() {
                                 color = Muted,
                                 fontSize = 12.sp
                             )
-                            Button(onClick = ::refreshReport) { Text("تلاش دوباره") }
+                            Button(onClick = { refreshReport(force = true) }) { Text("تلاش دوباره") }
                         }
                     }
                 }
@@ -359,7 +368,7 @@ object DeviceDiagnostics {
 }
 
 @Composable
-fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit) {
+fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit, isScanning: Boolean) {
     val context = LocalContext.current
     val batteryHistory = remember { mutableStateListOf<Float>() }
     val ramHistory = remember { mutableStateListOf<Float>() }
@@ -392,7 +401,7 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit) {
             Text("آخرین به‌روزرسانی: ${String.format(Locale.US, "%tT", report.updatedAt)}",
                 color = Muted, fontSize = 11.sp)
             Button(onClick = onRefresh, modifier = Modifier.fillMaxWidth()) {
-                Text("اسکن فوری")
+                Text(if (isScanning) "در حال اسکن… · برای اسکن دوباره بزن" else "اسکن فوری")
             }
             Button(
                 onClick = {
