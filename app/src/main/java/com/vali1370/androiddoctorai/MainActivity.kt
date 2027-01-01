@@ -494,6 +494,8 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit, isScanning: Boole
         item { Header("ابزارهای تعمیر و نگهداری") }
         item { Header("بررسی پوشه‌های خالی") }
         item { EmptyFolderScanner() }
+        item { Header("ممیزی برنامه‌های نصب‌شده") }
+        item { InstalledAppsAuditPanel() }
         item { RepairUtilitiesPanel() }
         item { HardwareQuickTests() }
         item { CameraQuickTest() }
@@ -1740,4 +1742,134 @@ private fun scanEmptyDirectories(root: DocumentFile): EmptyFolderScanResult {
         }
     }
     return EmptyFolderScanResult(scanned, empty, truncated, inaccessible)
+}
+
+
+private data class InstalledAppEntry(
+    val label: String,
+    val packageName: String,
+    val versionName: String,
+    val isSystemApp: Boolean
+)
+
+private fun loadLaunchableApps(context: Context): List<InstalledAppEntry> {
+    val launcherIntent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+    return context.packageManager.queryIntentActivities(launcherIntent, 0)
+        .asSequence()
+        .mapNotNull { resolveInfo ->
+            val activityInfo = resolveInfo.activityInfo ?: return@mapNotNull null
+            val packageName = activityInfo.packageName
+            if (packageName == context.packageName) return@mapNotNull null
+            runCatching {
+                val appInfo = activityInfo.applicationInfo
+                val label = resolveInfo.loadLabel(context.packageManager).toString().ifBlank { packageName }
+                val version = context.packageManager.getPackageInfo(packageName, 0).versionName
+                    ?.takeIf { it.isNotBlank() } ?: "نامشخص"
+                InstalledAppEntry(
+                    label = label,
+                    packageName = packageName,
+                    versionName = version,
+                    isSystemApp = (appInfo.flags and android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0
+                )
+            }.getOrNull()
+        }
+        .distinctBy { it.packageName }
+        .sortedBy { it.label.lowercase(Locale.getDefault()) }
+}
+
+@Composable
+private fun InstalledAppsAuditPanel() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var apps by remember { mutableStateOf<List<InstalledAppEntry>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(false) }
+    var hasScanned by remember { mutableStateOf(false) }
+    var message by remember {
+        mutableStateOf("برای تهیه فهرست، دکمه بررسی برنامه‌ها را بزن. فقط برنامه‌های دارای فعالیت قابل اجرا از فهرست لانچر نمایش داده می‌شوند.")
+    }
+
+    Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+        Column(
+            Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Text("ممیزی برنامه‌های نصب‌شده", color = Color.White, fontWeight = FontWeight.Bold)
+            Text(
+                "نام، شناسه بسته و نسخه برنامه‌های قابل اجرا بررسی می‌شود. هیچ برنامه‌ای حذف، متوقف یا تغییر داده نمی‌شود؛ برای مدیریت هر مورد، صفحه رسمی اطلاعات برنامه باز می‌شود.",
+                color = Muted, fontSize = 12.sp
+            )
+            Button(
+                onClick = {
+                    if (isLoading) return@Button
+                    isLoading = true
+                    message = "در حال تهیه فهرست برنامه‌ها…"
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching { loadLaunchableApps(context) }
+                        }
+                        result.onSuccess {
+                            apps = it
+                            hasScanned = true
+                            message = if (it.isEmpty()) {
+                                "برنامه قابل اجرایی در محدوده قابل مشاهده پیدا نشد."
+                            } else {
+                                "بررسی تمام شد؛ ${it.size} برنامه قابل اجرا شناسایی شد."
+                            }
+                        }.onFailure {
+                            message = "خواندن فهرست برنامه‌ها ممکن نشد: ${it.message ?: "خطای نامشخص"}"
+                        }
+                        isLoading = false
+                    }
+                },
+                enabled = !isLoading,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (isLoading) "در حال بررسی…" else if (hasScanned) "به‌روزرسانی فهرست" else "بررسی برنامه‌های نصب‌شده")
+            }
+            Text(message, color = Muted, fontSize = 12.sp)
+            if (hasScanned && apps.isNotEmpty()) {
+                val systemCount = apps.count { it.isSystemApp }
+                Text(
+                    "برنامه‌های سیستمی: $systemCount · برنامه‌های دیگر: ${apps.size - systemCount}",
+                    color = Color(0xFFB9D7E8), fontSize = 12.sp
+                )
+                apps.take(60).forEach { app ->
+                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF202F43))) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(app.label, color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text(app.packageName, color = Muted, fontSize = 10.sp)
+                            Text(
+                                "نسخه: ${app.versionName} · ${if (app.isSystemApp) "سیستمی" else "کاربر"}",
+                                color = Color(0xFFB9D7E8), fontSize = 11.sp
+                            )
+                            Button(
+                                onClick = {
+                                    val detailsIntent = Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.parse("package:${app.packageName}")
+                                    )
+                                    runCatching { context.startActivity(detailsIntent) }
+                                        .onFailure { message = "باز کردن اطلاعات این برنامه ممکن نشد." }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("باز کردن اطلاعات برنامه") }
+                        }
+                    }
+                }
+                if (apps.size > 60) {
+                    Text(
+                        "برای سبک ماندن صفحه، ۶۰ مورد اول نمایش داده شده‌اند؛ تعداد کل: ${apps.size}.",
+                        color = Color(0xFFFBBF24), fontSize = 11.sp
+                    )
+                }
+            }
+            Text(
+                "محدودیت: برنامه‌هایی که آیکن/فعالیت قابل اجرا ندارند در این فهرست نیستند. Android ممکن است بعضی بسته‌ها را به‌دلیل محدودیت دیدپذیری پنهان کند؛ این گزارش فهرست قطعی همه اجزای نصب‌شده نیست.",
+                color = Color(0xFFFBBF24), fontSize = 11.sp
+            )
+        }
+    }
 }
