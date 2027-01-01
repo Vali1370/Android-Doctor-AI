@@ -21,6 +21,7 @@ A privacy-conscious Android device diagnostics app with transparent access level
 - Safe maintenance shortcuts to Android's app manager, battery saver, battery-optimization and storage settings
 - User-confirmed cleanup of this app's own temporary cache only
 - Indicative root-presence checks (not proof of root access)
+- Read-only scan for empty directories inside a user-selected Storage Access Framework folder, with a 5,000-directory safety cap; no automatic deletion
 
 Hardware checks are limited to what Android exposes to an ordinary application. A successful API check is not a guarantee that a component is fully healthy; physical testing on the target device is still required.
 
