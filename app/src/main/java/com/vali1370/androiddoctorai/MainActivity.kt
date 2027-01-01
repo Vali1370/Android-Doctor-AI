@@ -463,6 +463,7 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit) {
         item { Header("تست‌های سریع سخت‌افزار") }
         item { HardwareQuickTests() }
         item { CameraQuickTest() }
+        item { CameraInventoryTest() }
         item { FlashlightQuickTest() }
         item { MicrophoneQuickTest() }
         item { Header("خوانش زنده سنسورها") }
@@ -1030,6 +1031,54 @@ private fun CameraQuickTest() {
 }
 
 @Composable
+@Composable
+private fun CameraInventoryTest() {
+    val context = LocalContext.current
+    val cameraManager = remember(context) {
+        context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
+    }
+    val cameraDetails = remember(cameraManager) {
+        runCatching {
+            cameraManager.cameraIdList.map { id ->
+                val characteristics = cameraManager.getCameraCharacteristics(id)
+                val facing = when (characteristics.get(CameraCharacteristics.LENS_FACING)) {
+                    CameraCharacteristics.LENS_FACING_BACK -> "پشتی"
+                    CameraCharacteristics.LENS_FACING_FRONT -> "جلو"
+                    CameraCharacteristics.LENS_FACING_EXTERNAL -> "خارجی"
+                    else -> "نامشخص"
+                }
+                val flash = characteristics.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                val level = when (characteristics.get(CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL)) {
+                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LEGACY -> "Legacy"
+                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_LIMITED -> "Limited"
+                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_FULL -> "Full"
+                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_3 -> "Level 3"
+                    CameraCharacteristics.INFO_SUPPORTED_HARDWARE_LEVEL_EXTERNAL -> "External"
+                    else -> "نامشخص"
+                }
+                "شناسه $id · $facing · فلش: ${if (flash) "دارد" else "گزارش نشده"} · سطح: $level"
+            }
+        }.getOrElse { emptyList() }
+    }
+    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            Text("فهرست دوربین‌های شناسایی‌شده", color = Color.White, fontWeight = FontWeight.Bold)
+            if (cameraDetails.isEmpty()) {
+                Text("اطلاعات دوربین در دسترس نیست یا Android اجازه خواندن مشخصات را نداد.", color = Muted, fontSize = 12.sp)
+            } else {
+                Text("تعداد شناسه‌های دوربین: ${cameraDetails.size}", color = Neon, fontSize = 12.sp)
+                cameraDetails.forEach { detail ->
+                    Text("• $detail", color = Muted, fontSize = 12.sp)
+                }
+            }
+            Text(
+                "این فهرست مشخصات اعلام‌شده Camera2 را نشان می‌دهد؛ تعداد شناسه‌ها الزاماً برابر تعداد لنزهای فیزیکی نیست و سلامت، فوکوس یا کیفیت تصویر را تأیید نمی‌کند.",
+                color = Muted, fontSize = 11.sp
+            )
+        }
+    }
+}
+
 private fun FlashlightQuickTest() {
     val context = LocalContext.current
     val cameraManager = remember(context) {
