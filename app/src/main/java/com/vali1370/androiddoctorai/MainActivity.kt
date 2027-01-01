@@ -31,6 +31,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.PowerManager
 import android.os.StatFs
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -489,6 +490,8 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit, isScanning: Boole
         item { Header("موقعیت‌یاب و بلوتوث") }
         item { LocationAndBluetoothQuickTest() }
         item { Header("تست‌های سریع سخت‌افزار") }
+        item { Header("ابزارهای تعمیر و نگهداری") }
+        item { RepairUtilitiesPanel() }
         item { HardwareQuickTests() }
         item { CameraQuickTest() }
         item { CameraInventoryTest() }
@@ -1465,4 +1468,133 @@ fun InfoCard(item: DiagnosticItem) {
             if (item.detail.isNotBlank()) Text(item.detail, color = Color(0xFF8FA3BA), fontSize = 11.sp)
         }
     }
+}
+
+
+@Composable
+private fun RepairUtilitiesPanel() {
+    val context = LocalContext.current
+    var showCacheConfirm by remember { mutableStateOf(false) }
+    var cacheMessage by remember { mutableStateOf("پاک‌سازی فقط فایل‌های موقت همین برنامه را حذف می‌کند؛ کش برنامه‌های دیگر در اختیار این اپ نیست.") }
+    var rootMessage by remember { mutableStateOf("وضعیت Root هنوز بررسی نشده است.") }
+
+    fun launchSettings(action: String, fallback: String? = null) {
+        val primary = Intent(action)
+        val resolved = runCatching { primary.resolveActivity(context.packageManager) != null }.getOrDefault(false)
+        val target = if (resolved) primary else fallback?.let { Intent(it) }
+        if (target != null) {
+            runCatching { context.startActivity(target) }
+                .onFailure { cacheMessage = "باز کردن تنظیمات ممکن نشد: ${it.message ?: "خطای نامشخص"}" }
+        } else {
+            cacheMessage = "این صفحه تنظیمات در نسخه اندروید یا رابط سازنده گوشی موجود نیست."
+        }
+    }
+
+    Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+        Column(
+            Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Text("مدیریت برنامه‌ها", color = Color.White, fontWeight = FontWeight.Bold)
+            Text(
+                "فهرست کامل برنامه‌ها و گزینه‌های توقف، پاک‌کردن داده یا حذف نصب را از صفحه رسمی تنظیمات اندروید مدیریت کن. حذف نصب فقط پس از تأیید خودت انجام می‌شود.",
+                color = Muted, fontSize = 12.sp
+            )
+            Button(
+                onClick = { launchSettings(Settings.ACTION_MANAGE_APPLICATIONS_SETTINGS, Settings.ACTION_APPLICATION_SETTINGS) },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("باز کردن مدیریت برنامه‌ها") }
+
+            Text("باتری و عملکرد", color = Color.White, fontWeight = FontWeight.Bold)
+            Text(
+                "اندروید خودش زمان‌بندی پردازش‌ها و حافظه را مدیریت می‌کند. این برنامه پردازش‌های دیگران را به‌زور نمی‌بندد و ادعای خنک‌کردن فیزیکی CPU ندارد.",
+                color = Muted, fontSize = 12.sp
+            )
+            Button(
+                onClick = { launchSettings(Settings.ACTION_BATTERY_SAVER_SETTINGS, Settings.ACTION_SETTINGS) },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("تنظیمات ذخیره باتری") }
+            Button(
+                onClick = { launchSettings(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS, Settings.ACTION_SETTINGS) },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("تنظیمات بهینه‌سازی باتری برنامه‌ها") }
+
+            Text("پاک‌سازی فایل‌های موقت", color = Color.White, fontWeight = FontWeight.Bold)
+            Text(cacheMessage, color = Muted, fontSize = 12.sp)
+            Button(onClick = { showCacheConfirm = true }, modifier = Modifier.fillMaxWidth()) {
+                Text("پاک‌سازی کش همین برنامه")
+            }
+
+            Text("بررسی دسترسی Root", color = Color.White, fontWeight = FontWeight.Bold)
+            Text(rootMessage, color = Muted, fontSize = 12.sp)
+            Button(
+                onClick = {
+                    val indicators = listOf(
+                        File("/system/bin/su"),
+                        File("/system/xbin/su"),
+                        File("/sbin/su"),
+                        File("/system/app/Superuser.apk")
+                    ).filter { it.exists() }
+                    val testKeys = Build.TAGS?.contains("test-keys", ignoreCase = true) == true
+                    rootMessage = when {
+                        indicators.isNotEmpty() -> "نشانه احتمالی Root پیدا شد: ${indicators.joinToString { it.path }}. این نتیجه قطعی نیست و دسترسی superuser را تأیید نمی‌کند."
+                        testKeys -> "Build با test-keys علامت‌گذاری شده است؛ این به‌تنهایی اثبات Root نیست."
+                        else -> "نشانه متداول Root پیدا نشد. به‌دلیل محدودیت‌های اندروید، نبودن این نشانه‌ها Root نبودن دستگاه را قطعی ثابت نمی‌کند."
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("بررسی وضعیت Root") }
+
+            Text("RAM Booster و CPU Cooler", color = Color.White, fontWeight = FontWeight.Bold)
+            Text(
+                "تقویت‌کننده‌های RAM و خنک‌کننده‌های نرم‌افزاری معمولاً نمی‌توانند RAM برنامه‌های دیگر را آزاد یا دمای فیزیکی پردازنده را مستقیماً کم کنند. برای فشار حافظه از مدیریت برنامه‌ها و برای گرما از کاهش بار پردازشی و تنظیمات باتری استفاده کن.",
+                color = Muted, fontSize = 12.sp
+            )
+            Button(
+                onClick = { launchSettings(Settings.ACTION_APPLICATION_SETTINGS, Settings.ACTION_SETTINGS) },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("بررسی برنامه‌های نصب‌شده") }
+            Button(
+                onClick = { launchSettings(Settings.ACTION_STORAGE_SETTINGS, Settings.ACTION_SETTINGS) },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("تنظیمات فضای ذخیره‌سازی") }
+        }
+    }
+
+    if (showCacheConfirm) {
+        Dialog(
+            onDismissRequest = { showCacheConfirm = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Card(
+                modifier = Modifier.fillMaxWidth().padding(24.dp),
+                colors = CardDefaults.cardColors(containerColor = Panel)
+            ) {
+                Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("پاک‌سازی کش برنامه", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text(
+                        "فقط فایل‌های موقت اختصاصی Android Doctor AI پاک می‌شوند. اطلاعات کاربری، فایل‌های شخصی و کش برنامه‌های دیگر دست‌نخورده می‌مانند.",
+                        color = Muted, fontSize = 13.sp
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = { showCacheConfirm = false }) { Text("انصراف") }
+                        Button(onClick = {
+                            val before = directorySize(context.cacheDir) +
+                                (context.externalCacheDir?.let { directorySize(it) } ?: 0L)
+                            val internalCleared = context.cacheDir.listFiles()?.count { it.deleteRecursively() } ?: 0
+                            val externalCleared = context.externalCacheDir?.listFiles()?.count { it.deleteRecursively() } ?: 0
+                            cacheMessage = "پاک‌سازی انجام شد؛ ${formatBytes(before)} فایل موقت بررسی شد. پوشه‌های حذف‌شده: ${internalCleared + externalCleared}. این مقدار فقط کش خود برنامه است."
+                            showCacheConfirm = false
+                        }) { Text("پاک‌سازی کن") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun directorySize(directory: File): Long {
+    if (!directory.exists()) return 0L
+    return if (directory.isFile) directory.length()
+    else directory.listFiles()?.sumOf { directorySize(it) } ?: 0L
 }
