@@ -1031,7 +1031,6 @@ private fun CameraQuickTest() {
 }
 
 @Composable
-@Composable
 private fun CameraInventoryTest() {
     val context = LocalContext.current
     val cameraManager = remember(context) {
@@ -1079,6 +1078,7 @@ private fun CameraInventoryTest() {
     }
 }
 
+@Composable
 private fun FlashlightQuickTest() {
     val context = LocalContext.current
     val cameraManager = remember(context) {
