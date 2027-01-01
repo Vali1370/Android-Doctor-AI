@@ -35,6 +35,7 @@ import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.documentfile.provider.DocumentFile
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -491,6 +492,8 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit, isScanning: Boole
         item { LocationAndBluetoothQuickTest() }
         item { Header("تست‌های سریع سخت‌افزار") }
         item { Header("ابزارهای تعمیر و نگهداری") }
+        item { Header("بررسی پوشه‌های خالی") }
+        item { EmptyFolderScanner() }
         item { RepairUtilitiesPanel() }
         item { HardwareQuickTests() }
         item { CameraQuickTest() }
@@ -1597,4 +1600,144 @@ private fun directorySize(directory: File): Long {
     if (!directory.exists()) return 0L
     return if (directory.isFile) directory.length()
     else directory.listFiles()?.sumOf { directorySize(it) } ?: 0L
+}
+
+
+private data class EmptyFolderScanResult(
+    val scannedDirectories: Int,
+    val emptyFolders: List<String>,
+    val truncated: Boolean,
+    val inaccessible: Int
+)
+
+@Composable
+private fun EmptyFolderScanner() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var selectedTree by remember { mutableStateOf<DocumentFile?>(null) }
+    var selectedName by remember { mutableStateOf<String?>(null) }
+    var scanning by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf<EmptyFolderScanResult?>(null) }
+    var message by remember {
+        mutableStateOf("یک پوشه را خودت انتخاب کن تا فقط پوشه‌های خالی داخل همان محدوده بررسی شوند. هیچ فایلی حذف نمی‌شود.")
+    }
+
+    val picker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            selectedTree = DocumentFile.fromTreeUri(context, uri)
+            selectedName = selectedTree?.name ?: "پوشه انتخاب‌شده"
+            result = null
+            message = "محدوده انتخاب شد: $selectedName"
+        }
+    }
+
+    Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+        Column(
+            Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("اسکن پوشه‌های خالی", color = Color.White, fontWeight = FontWeight.Bold)
+            Text(
+                "برای حفظ حریم خصوصی، برنامه فقط به پوشه‌ای دسترسی می‌گیرد که از انتخاب‌گر رسمی اندروید انتخاب می‌کنی. اسکن فقط‌خواندنی است و حذف خودکار انجام نمی‌دهد.",
+                color = Muted, fontSize = 12.sp
+            )
+            Button(
+                onClick = { picker.launch(null) },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (selectedName == null) "انتخاب پوشه برای بررسی" else "تغییر پوشه انتخاب‌شده") }
+            selectedName?.let {
+                Text("محدوده: $it", color = Color(0xFFB9D7E8), fontSize = 12.sp)
+            }
+            Button(
+                onClick = {
+                    val root = selectedTree
+                    if (root == null || scanning) return@Button
+                    scanning = true
+                    result = null
+                    message = "در حال بررسی پوشه‌ها…"
+                    scope.launch {
+                        val scan = withContext(Dispatchers.IO) { scanEmptyDirectories(root) }
+                        result = scan
+                        scanning = false
+                        message = "بررسی تمام شد."
+                    }
+                },
+                enabled = selectedTree != null && !scanning,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (scanning) "در حال بررسی…" else "شروع اسکن پوشه‌ها") }
+            Text(message, color = Muted, fontSize = 12.sp)
+            result?.let { scan ->
+                Text(
+                    "پوشه‌های بررسی‌شده: ${scan.scannedDirectories} · پوشه‌های خالی: ${scan.emptyFolders.size}",
+                    color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp
+                )
+                if (scan.inaccessible > 0) {
+                    Text("تعداد ${scan.inaccessible} پوشه قابل خواندن نبودند.", color = Color(0xFFFBBF24), fontSize = 12.sp)
+                }
+                if (scan.truncated) {
+                    Text("برای جلوگیری از اسکن طولانی، بررسی پس از رسیدن به سقف ۵۰۰۰ پوشه متوقف شد.", color = Color(0xFFFBBF24), fontSize = 12.sp)
+                }
+                if (scan.emptyFolders.isEmpty()) {
+                    Text("پوشه خالی قابل‌دسترسی پیدا نشد.", color = Color(0xFF86EFAC), fontSize = 12.sp)
+                } else {
+                    Text("نمونه مسیرهای خالی:", color = Color(0xFFB9D7E8), fontSize = 12.sp)
+                    scan.emptyFolders.forEach { path ->
+                        Text("• $path", color = Muted, fontSize = 11.sp)
+                    }
+                    Text(
+                        "این نسخه فقط گزارش می‌دهد. حذف پوشه‌ها باید جداگانه و با بررسی محتوای آن‌ها انجام شود.",
+                        color = Color(0xFFFBBF24), fontSize = 11.sp
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun scanEmptyDirectories(root: DocumentFile): EmptyFolderScanResult {
+    val queue = ArrayDeque<Pair<DocumentFile, String>>()
+    val empty = mutableListOf<String>()
+    queue.add(root to (root.name ?: "پوشه اصلی"))
+    var scanned = 0
+    var inaccessible = 0
+    var truncated = false
+    val maxDirectories = 5000
+
+    while (queue.isNotEmpty()) {
+        if (scanned >= maxDirectories) {
+            truncated = true
+            break
+        }
+        val (directory, path) = queue.removeFirst()
+        if (!directory.isDirectory) continue
+        scanned++
+        val children = try {
+            directory.listFiles()
+        } catch (_: SecurityException) {
+            inaccessible++
+            continue
+        } catch (_: Exception) {
+            inaccessible++
+            continue
+        }
+        if (children.isEmpty()) {
+            if (empty.size < 100) empty += path
+            continue
+        }
+        for (child in children) {
+            if (child.isDirectory) {
+                val childName = child.name ?: "(بدون نام)"
+                queue.add(child to "$path/$childName")
+            }
+        }
+    }
+    return EmptyFolderScanResult(scanned, empty, truncated, inaccessible)
 }
