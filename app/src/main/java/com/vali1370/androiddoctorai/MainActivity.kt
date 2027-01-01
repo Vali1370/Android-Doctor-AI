@@ -95,6 +95,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val Neon = Color(0xFF67E8F9)
 private val Panel = Color(0xFF172235)
@@ -2262,6 +2264,146 @@ private fun loadSensitivePermissionAudit(context: Context): List<SensitivePermis
     )
 }
 
+
+private data class PermissionChange(
+    val packageName: String,
+    val permissionName: String,
+    val changeType: String,
+    val wasGranted: Boolean?,
+    val isGranted: Boolean?
+)
+
+private data class PermissionSnapshotComparison(
+    val comparedAtMillis: Long,
+    val baselineCreated: Boolean,
+    val changes: List<PermissionChange>
+)
+
+private const val PERMISSION_HISTORY_PREFS = "permission_audit_history"
+private const val PERMISSION_SNAPSHOT_KEY = "latest_snapshot"
+private const val PERMISSION_LAST_COMPARISON_KEY = "last_comparison"
+
+private fun loadSavedPermissionComparison(context: Context): PermissionSnapshotComparison? {
+    val raw = context.getSharedPreferences(PERMISSION_HISTORY_PREFS, Context.MODE_PRIVATE)
+        .getString(PERMISSION_LAST_COMPARISON_KEY, null) ?: return null
+    return runCatching {
+        val root = JSONObject(raw)
+        val changesJson = root.optJSONArray("changes") ?: JSONArray()
+        val changes = buildList {
+            for (index in 0 until changesJson.length()) {
+                val item = changesJson.optJSONObject(index) ?: continue
+                add(
+                    PermissionChange(
+                        packageName = item.optString("packageName"),
+                        permissionName = item.optString("permissionName"),
+                        changeType = item.optString("changeType"),
+                        wasGranted = if (item.isNull("wasGranted")) null else item.optBoolean("wasGranted"),
+                        isGranted = if (item.isNull("isGranted")) null else item.optBoolean("isGranted")
+                    )
+                )
+            }
+        }
+        PermissionSnapshotComparison(
+            comparedAtMillis = root.optLong("comparedAtMillis"),
+            baselineCreated = root.optBoolean("baselineCreated"),
+            changes = changes
+        )
+    }.getOrNull()
+}
+
+private fun compareAndStorePermissionSnapshot(
+    context: Context,
+    entries: List<SensitivePermissionEntry>
+): PermissionSnapshotComparison {
+    val prefs = context.getSharedPreferences(PERMISSION_HISTORY_PREFS, Context.MODE_PRIVATE)
+    val previousRaw = prefs.getString(PERMISSION_SNAPSHOT_KEY, null)
+    val current = entries.associate { "${it.packageName}|${it.permissionName}" to it.granted }
+    val now = System.currentTimeMillis()
+
+    val comparison = if (previousRaw == null) {
+        PermissionSnapshotComparison(now, baselineCreated = true, changes = emptyList())
+    } else {
+        val previous = runCatching {
+            val array = JSONArray(previousRaw)
+            buildMap {
+                for (index in 0 until array.length()) {
+                    val item = array.optJSONObject(index) ?: continue
+                    val key = "${item.optString("packageName")}|${item.optString("permissionName")}"
+                    put(key, item.optBoolean("granted"))
+                }
+            }
+        }.getOrElse { emptyMap() }
+
+        val changes = buildList {
+            current.forEach { (key, granted) ->
+                val oldValue = previous[key]
+                val parts = key.split("|", limit = 2)
+                if (parts.size == 2) {
+                    when {
+                        oldValue == null -> add(PermissionChange(parts[0], parts[1], "added", null, granted))
+                        oldValue != granted -> add(
+                            PermissionChange(
+                                parts[0], parts[1],
+                                if (granted) "granted" else "revoked",
+                                oldValue, granted
+                            )
+                        )
+                    }
+                }
+            }
+            previous.forEach { (key, oldGranted) ->
+                if (!current.containsKey(key)) {
+                    val parts = key.split("|", limit = 2)
+                    if (parts.size == 2) {
+                        add(PermissionChange(parts[0], parts[1], "not_seen", oldGranted, null))
+                    }
+                }
+            }
+        }.sortedWith(compareBy<PermissionChange> { it.packageName }.thenBy { it.permissionName })
+        PermissionSnapshotComparison(now, baselineCreated = false, changes = changes)
+    }
+
+    val snapshot = JSONArray()
+    entries.forEach { entry ->
+        snapshot.put(
+            JSONObject()
+                .put("packageName", entry.packageName)
+                .put("permissionName", entry.permissionName)
+                .put("granted", entry.granted)
+        )
+    }
+    val changesJson = JSONArray()
+    comparison.changes.forEach { change ->
+        changesJson.put(
+            JSONObject()
+                .put("packageName", change.packageName)
+                .put("permissionName", change.permissionName)
+                .put("changeType", change.changeType)
+                .put("wasGranted", change.wasGranted)
+                .put("isGranted", change.isGranted)
+        )
+    }
+    val comparisonJson = JSONObject()
+        .put("comparedAtMillis", comparison.comparedAtMillis)
+        .put("baselineCreated", comparison.baselineCreated)
+        .put("changes", changesJson)
+
+    // Persist only permission metadata and grant states in this app's private storage.
+    prefs.edit()
+        .putString(PERMISSION_SNAPSHOT_KEY, snapshot.toString())
+        .putString(PERMISSION_LAST_COMPARISON_KEY, comparisonJson.toString())
+        .apply()
+    return comparison
+}
+
+private fun permissionChangeDescription(change: PermissionChange): String = when (change.changeType) {
+    "added" -> "در ممیزی جدید دیده شد؛ وضعیت: ${if (change.isGranted == true) "اعطا شده" else "اعطا نشده"}"
+    "granted" -> "وضعیت از اعطانشده به اعطاشده تغییر کرده است."
+    "revoked" -> "وضعیت از اعطاشده به اعطانشده تغییر کرده است."
+    "not_seen" -> "در ممیزی جدید دیده نشد؛ ممکن است برنامه از محدوده قابل‌مشاهده خارج شده یا دیگر این مجوز را درخواست نکند."
+    else -> "تغییر وضعیت نامشخص"
+}
+
 private fun readablePermissionName(permissionName: String): String = when (permissionName) {
     "android.permission.CAMERA" -> "دوربین"
     "android.permission.RECORD_AUDIO" -> "میکروفون"
@@ -2293,6 +2435,7 @@ private fun SensitivePermissionsAuditPanel() {
     var entries by remember { mutableStateOf<List<SensitivePermissionEntry>>(emptyList()) }
     var isLoading by remember { mutableStateOf(false) }
     var hasScanned by remember { mutableStateOf(false) }
+    var comparison by remember { mutableStateOf(loadSavedPermissionComparison(context)) }
     var message by remember {
         mutableStateOf("با انتخاب دکمه، مجوزهای خطرناکِ اعلام‌شده در برنامه‌های قابل‌مشاهده بررسی می‌شوند. هیچ مجوزی تغییر داده نمی‌شود.")
     }
@@ -2316,13 +2459,14 @@ private fun SensitivePermissionsAuditPanel() {
                         val result = withContext(Dispatchers.IO) {
                             runCatching { loadSensitivePermissionAudit(context) }
                         }
-                        result.onSuccess {
-                            entries = it
+                        result.onSuccess { scannedEntries ->
+                            entries = scannedEntries
+                            comparison = compareAndStorePermissionSnapshot(context, scannedEntries)
                             hasScanned = true
-                            message = if (it.isEmpty()) {
+                            message = if (scannedEntries.isEmpty()) {
                                 "مجوز حساس قابل‌نمایشی در برنامه‌های قابل‌مشاهده پیدا نشد."
                             } else {
-                                "بررسی تمام شد؛ ${it.size} مورد مجوز حساس در برنامه‌های قابل‌مشاهده پیدا شد."
+                                "بررسی تمام شد؛ ${scannedEntries.size} مورد مجوز حساس در برنامه‌های قابل‌مشاهده پیدا شد."
                             }
                         }.onFailure {
                             message = "بررسی مجوزها انجام نشد: ${it.message ?: "خطای نامشخص"}"
@@ -2334,6 +2478,36 @@ private fun SensitivePermissionsAuditPanel() {
                 modifier = Modifier.fillMaxWidth()
             ) { Text(if (isLoading) "در حال بررسی…" else if (hasScanned) "بررسی دوباره مجوزها" else "شروع ممیزی مجوزها") }
             Text(message, color = Muted, fontSize = 12.sp)
+
+            comparison?.let { saved ->
+                Text(
+                    if (saved.baselineCreated) {
+                        "اولین تصویر مبنا در این دستگاه ذخیره شد؛ اسکن بعدی امکان مقایسه را فراهم می‌کند."
+                    } else {
+                        "آخرین مقایسه: ${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(saved.comparedAtMillis))} · تغییرات: ${saved.changes.size}"
+                    },
+                    color = Color(0xFFB9D7E8), fontSize = 11.sp
+                )
+                if (!saved.baselineCreated && saved.changes.isNotEmpty()) {
+                    saved.changes.take(30).forEach { change ->
+                        Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF202F43))) {
+                            Column(
+                                Modifier.fillMaxWidth().padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(change.packageName, color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Text(readablePermissionName(change.permissionName), color = Neon, fontSize = 12.sp)
+                                Text(permissionChangeDescription(change), color = Muted, fontSize = 11.sp)
+                            }
+                        }
+                    }
+                    if (saved.changes.size > 30) {
+                        Text("۳۰ تغییر اول از مجموع ${saved.changes.size} مورد نمایش داده شده‌اند.", color = Muted, fontSize = 11.sp)
+                    }
+                } else if (!saved.baselineCreated) {
+                    Text("در این مقایسه تغییری نسبت به اسکن قبلی دیده نشد.", color = Color(0xFF86EFAC), fontSize = 11.sp)
+                }
+            }
             if (hasScanned && entries.isNotEmpty()) {
                 val grantedCount = entries.count { it.granted }
                 Text(
@@ -2379,6 +2553,7 @@ private fun SensitivePermissionsAuditPanel() {
                 }
             }
             Text(
+                "مقایسه تغییرات در حافظه خصوصی همین برنامه نگهداری می‌شود و به اینترنت ارسال نمی‌شود. مواردی که در اسکن بعدی دیده نمی‌شوند الزاماً حذف مجوز نیستند؛ ممکن است برنامه دیگر در محدوده قابل‌مشاهده نباشد. حذف داده‌های برنامه، سابقه مقایسه را پاک می‌کند. "+
                 "حریم خصوصی و محدودیت: فقط نام بسته‌ها و فراداده مجوزهای برنامه‌های دارای فعالیت لانچر خوانده می‌شود؛ محتوای پیامک، مخاطبان، فایل‌ها یا موقعیت مکانی خوانده نمی‌شود. هیچ مجوزی خودکار لغو یا اعطا نمی‌شود. Android ممکن است بعضی بسته‌ها را پنهان کند.",
                 color = Color(0xFFFBBF24), fontSize = 11.sp
             )
