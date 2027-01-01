@@ -22,6 +22,7 @@ A privacy-conscious Android device diagnostics app with transparent access level
 - User-confirmed cleanup of this app's own temporary cache only
 - Indicative root-presence checks (not proof of root access)
 - Read-only scan for empty directories inside a user-selected Storage Access Framework folder, with a 5,000-directory safety cap; no automatic deletion
+- On-demand audit of launchable installed apps, showing app label, package ID, version and system/user classification, with a shortcut to Android's app-info page
 
 Hardware checks are limited to what Android exposes to an ordinary application. A successful API check is not a guarantee that a component is fully healthy; physical testing on the target device is still required.
 
@@ -53,7 +54,7 @@ The APK is written to `app/build/outputs/apk/debug/app-debug.apk`.
 
 Permissions are requested only for the relevant user-triggered checks. Microphone samples are temporary and deleted after playback; camera preview is user-initiated; flashlight control does not record media. Bluetooth status on Android 12+ requests the Nearby devices permission when the user taps its check. The GPS check reads only whether the GPS provider is enabled and does not request location permission.
 
-The current app does not modify system files, uninstall apps automatically, or perform privileged repairs. The maintenance panel opens Android settings so the user can manage apps, battery and storage. Cache cleanup is limited to this app's own temporary cache and requires confirmation. Root detection is heuristic and cannot prove that root access is available. Android's sandbox blocks access to protected system data; the app reports only information exposed through permitted Android APIs. No ADB/Shizuku or root operation is active in this version. RAM boosters cannot safely force-release other apps' memory and software cannot directly cool a CPU; the app explains these limits rather than claiming fake repairs.
+The installed-app audit queries launcher activities visible to the app and reports their labels, package IDs and version names; it does not request QUERY_ALL_PACKAGES and is not a complete inventory of every installed package. The current app does not modify system files, uninstall apps automatically, or perform privileged repairs. The maintenance panel opens Android settings so the user can manage apps, battery and storage. Cache cleanup is limited to this app's own temporary cache and requires confirmation. Root detection is heuristic and cannot prove that root access is available. Android's sandbox blocks access to protected system data; the app reports only information exposed through permitted Android APIs. No ADB/Shizuku or root operation is active in this version. RAM boosters cannot safely force-release other apps' memory and software cannot directly cool a CPU; the app explains these limits rather than claiming fake repairs.
 
 ## License
 
