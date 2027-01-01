@@ -1236,6 +1236,9 @@ private fun MicrophoneQuickTest() {
                     } else {
                         status = "ضبط انجام شد، اما پخش نمونه ممکن نشد."
                     }
+                } catch (cancelled: CancellationException) {
+                    player?.release()
+                    throw cancelled
                 } catch (_: Exception) {
                     player?.release()
                     status = "تست کامل نشد؛ مجوز، میکروفون و وضعیت دستگاه را بررسی کن."
