@@ -505,6 +505,8 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit, isScanning: Boole
         item { AppUsageAuditPanel() }
         item { Header("ممیزی مجوزهای حساس") }
         item { SensitivePermissionsAuditPanel() }
+        item { Header("تحلیل توضیح‌پذیر برنامه‌ها") }
+        item { AppReviewInsightsPanel() }
         item { RepairUtilitiesPanel() }
         item { HardwareQuickTests() }
         item { CameraQuickTest() }
@@ -1484,6 +1486,179 @@ fun InfoCard(item: DiagnosticItem) {
     }
 }
 
+
+
+private data class AppReviewInsight(
+    val app: InstalledAppEntry,
+    val grantedSensitiveCount: Int,
+    val deniedSensitiveCount: Int,
+    val foregroundMillis: Long?,
+    val attentionScore: Int,
+    val reasons: List<String>
+)
+
+private data class AppReviewSnapshot(
+    val insights: List<AppReviewInsight>,
+    val usageAccessAvailable: Boolean
+)
+
+private fun buildAppReviewInsights(
+    apps: List<InstalledAppEntry>,
+    permissions: List<SensitivePermissionEntry>,
+    usageByPackage: Map<String, Long>?
+): List<AppReviewInsight> {
+    val permissionsByPackage = permissions.groupBy { it.packageName }
+    return apps.map { app ->
+        val appPermissions = permissionsByPackage[app.packageName].orEmpty()
+        val grantedCount = appPermissions.count { it.granted }
+        val deniedCount = appPermissions.count { !it.granted }
+        val reasons = buildList {
+            if (grantedCount > 0) add("$grantedCount مجوز حساس اعطا شده؛ بررسی کن با کارکرد واقعی برنامه متناسب باشد.")
+            if (app.versionName == "نامشخص") add("نسخه برنامه از اطلاعات قابل‌دسترسی Android خوانده نشد.")
+            if (isEmpty()) add("در داده‌های قابل‌مشاهده نکته مشخصی برای پیگیری پیدا نشد.")
+        }
+        // Review-priority indicator only; never a malware or security verdict.
+        val score = (grantedCount * 12 + if (app.versionName == "نامشخص") 8 else 0).coerceIn(0, 100)
+        AppReviewInsight(
+            app = app,
+            grantedSensitiveCount = grantedCount,
+            deniedSensitiveCount = deniedCount,
+            foregroundMillis = usageByPackage?.get(app.packageName),
+            attentionScore = score,
+            reasons = reasons
+        )
+    }.sortedWith(
+        compareByDescending<AppReviewInsight> { it.attentionScore }
+            .thenBy { it.app.label.lowercase(Locale.getDefault()) }
+    )
+}
+
+@Composable
+private fun AppReviewInsightsPanel() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var insights by remember { mutableStateOf<List<AppReviewInsight>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(false) }
+    var hasScanned by remember { mutableStateOf(false) }
+    var usageAccessAvailable by remember { mutableStateOf(false) }
+    var message by remember {
+        mutableStateOf("با انتخاب دکمه، اطلاعات برنامه‌های قابل‌مشاهده، مجوزهای حساس و در صورت فعال بودن Usage Access زمان استفاده ۷ روز اخیر کنار هم تحلیل می‌شوند.")
+    }
+
+    Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+            Text("اولویت‌بندی بررسی برنامه‌ها", color = Color.White, fontWeight = FontWeight.Bold)
+            Text(
+                "شاخص توجه از ۰ تا ۱۰۰ فقط برای مرتب‌سازی موارد قابل بررسی است؛ امتیاز امنیتی یا تشخیص بدافزار نیست. هر مجوز حساس باید با کاربرد برنامه سنجیده شود.",
+                color = Muted, fontSize = 12.sp
+            )
+            Button(
+                onClick = {
+                    if (isLoading) return@Button
+                    isLoading = true
+                    message = "در حال ترکیب اطلاعات محلی برنامه‌ها…"
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val apps = loadLaunchableApps(context)
+                                val permissions = loadSensitivePermissionAudit(context)
+                                val usageAllowed = runCatching { hasUsageStatsAccess(context) }.getOrDefault(false)
+                                val usageMap = if (usageAllowed) {
+                                    runCatching {
+                                        loadRecentAppUsage(context).associate { it.packageName to it.foregroundTimeMillis }
+                                    }.getOrNull()
+                                } else null
+                                AppReviewSnapshot(
+                                    insights = buildAppReviewInsights(apps, permissions, usageMap),
+                                    usageAccessAvailable = usageAllowed && usageMap != null
+                                )
+                            }
+                        }
+                        result.onSuccess { snapshot ->
+                            insights = snapshot.insights
+                            usageAccessAvailable = snapshot.usageAccessAvailable
+                            hasScanned = true
+                            message = if (snapshot.insights.isEmpty()) {
+                                "برنامه قابل‌نمایشی برای تحلیل پیدا نشد."
+                            } else {
+                                "تحلیل ${snapshot.insights.size} برنامه قابل‌مشاهده تکمیل شد. داده‌ها فقط روی دستگاه پردازش شدند."
+                            }
+                        }.onFailure {
+                            message = "تحلیل کامل نشد: ${it.message ?: "خطای نامشخص"}"
+                        }
+                        isLoading = false
+                    }
+                },
+                enabled = !isLoading,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(if (isLoading) "در حال تحلیل…" else if (hasScanned) "به‌روزرسانی تحلیل" else "تحلیل برنامه‌ها")
+            }
+            Text(message, color = Muted, fontSize = 12.sp)
+            if (hasScanned) {
+                Text(
+                    if (usageAccessAvailable) "Usage Access فعال است؛ زمان پیش‌زمینه ۷ روز اخیر در صورت وجود داده نمایش داده می‌شود."
+                    else "Usage Access در دسترس نیست؛ زمان استفاده «نامشخص» است و در امتیازدهی نقشی ندارد.",
+                    color = if (usageAccessAvailable) Color(0xFF86EFAC) else Color(0xFFFBBF24),
+                    fontSize = 11.sp
+                )
+                insights.take(30).forEach { insight ->
+                    val scoreColor = when {
+                        insight.attentionScore >= 60 -> Color(0xFFFBBF24)
+                        insight.attentionScore >= 30 -> Color(0xFF93C5FD)
+                        else -> Color(0xFF86EFAC)
+                    }
+                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF202F43))) {
+                        Column(Modifier.fillMaxWidth().padding(11.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                            Text(insight.app.label, color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "شاخص توجه: ${insight.attentionScore}/100 · ${when {
+                                    insight.attentionScore >= 60 -> "نیازمند بازبینی بیشتر"
+                                    insight.attentionScore >= 30 -> "بررسی معمول"
+                                    else -> "نکته برجسته‌ای ثبت نشد"
+                                }}",
+                                color = scoreColor, fontSize = 12.sp, fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                "مجوز حساس اعطاشده: ${insight.grantedSensitiveCount} · درخواست‌شده ولی اعطانشده: ${insight.deniedSensitiveCount}",
+                                color = Muted, fontSize = 11.sp
+                            )
+                            Text(
+                                "استفاده ۷ روز اخیر: ${insight.foregroundMillis?.let { formatUsageDuration(it) } ?: "نامشخص"}",
+                                color = Muted, fontSize = 11.sp
+                            )
+                            Text(
+                                "نسخه: ${insight.app.versionName} · ${if (insight.app.isSystemApp) "سیستمی" else "کاربر"}",
+                                color = Muted, fontSize = 10.sp
+                            )
+                            insight.reasons.forEach { reason ->
+                                Text("• $reason", color = Color(0xFFB9D7E8), fontSize = 11.sp)
+                            }
+                            Button(
+                                onClick = {
+                                    val intent = Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.parse("package:${insight.app.packageName}")
+                                    )
+                                    runCatching { context.startActivity(intent) }
+                                        .onFailure { message = "باز کردن اطلاعات این برنامه ممکن نشد." }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("بررسی تنظیمات برنامه") }
+                        }
+                    }
+                }
+                if (insights.size > 30) {
+                    Text("برای خوانایی، ۳۰ مورد اول از مجموع ${insights.size} برنامه نمایش داده شده‌اند.", color = Muted, fontSize = 11.sp)
+                }
+            }
+            Text(
+                "روش امتیازدهی: هر مجوز حساس اعطاشده ۱۲ امتیاز توجه و نسخه نامشخص ۸ امتیاز اضافه می‌کند؛ امتیاز در ۱۰۰ محدود می‌شود. زمان استفاده فقط زمینه اطلاعاتی است و امتیاز را تغییر نمی‌دهد. مجوزهای اعطانشده امتیاز ندارند. نبود داده به‌معنی صفر نیست. فقط برنامه‌های قابل‌مشاهده در لانچر پوشش داده می‌شوند؛ هیچ برنامه یا مجوزی تغییر نمی‌کند.",
+                color = Color(0xFFFBBF24), fontSize = 11.sp
+            )
+        }
+    }
+}
 
 @Composable
 private fun RepairUtilitiesPanel() {
