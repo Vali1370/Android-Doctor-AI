@@ -1,6 +1,8 @@
 package com.vali1370.androiddoctorai
 
 import android.app.ActivityManager
+import android.bluetooth.BluetoothManager
+import android.location.LocationManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -475,6 +477,8 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit) {
         items(report.cpu) { InfoCard(it) }
         item { Header("وضعیت اتصال شبکه") }
         item { NetworkQuickTest() }
+        item { Header("موقعیت‌یاب و بلوتوث") }
+        item { LocationAndBluetoothQuickTest() }
         item { Header("تست‌های سریع سخت‌افزار") }
         item { HardwareQuickTests() }
         item { CameraQuickTest() }
@@ -1266,6 +1270,87 @@ private fun MicrophoneQuickTest() {
                 "با زدن دکمه، اندروید مجوز میکروفون را درخواست می‌کند. نمونه فقط موقتاً در حافظه کش برنامه نگهداری و پس از تست حذف می‌شود؛ چیزی ارسال یا ذخیره دائمی نمی‌شود.",
                 color = Muted,
                 fontSize = 11.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun LocationAndBluetoothQuickTest() {
+    val context = LocalContext.current
+    val locationManager = remember(context) {
+        context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+    }
+    val bluetoothManager = remember(context) {
+        context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+    }
+    var gpsStatus by remember { mutableStateOf("برای بررسی وضعیت GPS دکمهٔ بررسی را بزن.") }
+    var bluetoothStatus by remember { mutableStateOf("برای بررسی بلوتوث دکمهٔ بررسی را بزن.") }
+
+    fun checkGps() {
+        gpsStatus = try {
+            val enabled = locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)
+            if (enabled) {
+                "ارائه‌دهندهٔ GPS در تنظیمات روشن است؛ دریافت موقعیت یا کیفیت سیگنال آزمایش نشده."
+            } else {
+                "GPS در تنظیمات خاموش است."
+            }
+        } catch (_: Exception) {
+            "وضعیت GPS از Android قابل خواندن نیست."
+        }
+    }
+
+    fun checkBluetooth() {
+        bluetoothStatus = try {
+            val adapter = bluetoothManager?.adapter
+            when {
+                adapter == null -> "این دستگاه آداپتور بلوتوث قابل‌دسترسی گزارش نکرد."
+                adapter.isEnabled -> "بلوتوث روشن است؛ اسکن دستگاه‌های اطراف انجام نشده."
+                else -> "بلوتوث خاموش است."
+            }
+        } catch (_: SecurityException) {
+            "برای خواندن وضعیت بلوتوث، مجوز Nearby devices لازم است."
+        } catch (_: Exception) {
+            "وضعیت بلوتوث قابل خواندن نیست."
+        }
+    }
+
+    val bluetoothPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) checkBluetooth()
+        else bluetoothStatus = "مجوز Nearby devices داده نشد؛ وضعیت بلوتوث خوانده نشد."
+    }
+
+    Card(modifier = Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Panel)) {
+        Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("تست وضعیت GPS", color = Color.White, fontWeight = FontWeight.Bold)
+            Button(onClick = ::checkGps, modifier = Modifier.fillMaxWidth()) {
+                Text("بررسی روشن یا خاموش بودن GPS")
+            }
+            Text(gpsStatus, color = Neon, fontSize = 12.sp)
+            Text(
+                "این بررسی فقط وضعیت تنظیم GPS را می‌خواند؛ موقعیت مکانی، مختصات، تاریخچهٔ مکان یا قدرت سیگنال دریافت نمی‌شود و مجوز مکان لازم ندارد.",
+                color = Muted, fontSize = 11.sp
+            )
+            Spacer(Modifier.height(4.dp))
+            Text("تست وضعیت بلوتوث", color = Color.White, fontWeight = FontWeight.Bold)
+            Button(
+                onClick = {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+                        context.checkSelfPermission(android.Manifest.permission.BLUETOOTH_CONNECT) != PackageManager.PERMISSION_GRANTED
+                    ) {
+                        bluetoothPermissionLauncher.launch(android.Manifest.permission.BLUETOOTH_CONNECT)
+                    } else {
+                        checkBluetooth()
+                    }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("بررسی وضعیت بلوتوث") }
+            Text(bluetoothStatus, color = Neon, fontSize = 12.sp)
+            Text(
+                "فقط روشن یا خاموش بودن آداپتور بررسی می‌شود؛ برنامه دستگاه‌های اطراف را جست‌وجو نمی‌کند، جفت‌سازی انجام نمی‌دهد و داده‌ای ارسال نمی‌کند. در Android 12 و بالاتر، مجوز Nearby devices فقط با زدن دکمه درخواست می‌شود.",
+                color = Muted, fontSize = 11.sp
             )
         }
     }
