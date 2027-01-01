@@ -75,6 +75,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.platform.LocalContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -100,10 +101,17 @@ class MainActivity : ComponentActivity() {
                 scanInProgress = true
                 refreshScope.launch {
                     try {
-                        val result = runCatching {
-                            withContext(Dispatchers.IO) {
-                                DeviceDiagnostics.collect(this@MainActivity)
-                            }
+                        val result = try {
+                            Result.success(
+                                withContext(Dispatchers.IO) {
+                                    DeviceDiagnostics.collect(this@MainActivity)
+                                }
+                            )
+                        } catch (cancelled: CancellationException) {
+                            // Coroutine cancellation is control flow, not a device scan failure.
+                            throw cancelled
+                        } catch (error: Exception) {
+                            Result.failure(error)
                         }
                         result.onSuccess {
                             report = it
