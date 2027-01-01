@@ -9,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.content.pm.PermissionInfo
 import android.hardware.Sensor
 import android.hardware.SensorManager
 import android.hardware.SensorEvent
@@ -501,6 +502,8 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit, isScanning: Boole
         item { InstalledAppsAuditPanel() }
         item { Header("آمار استفاده از برنامه‌ها") }
         item { AppUsageAuditPanel() }
+        item { Header("ممیزی مجوزهای حساس") }
+        item { SensitivePermissionsAuditPanel() }
         item { RepairUtilitiesPanel() }
         item { HardwareQuickTests() }
         item { CameraQuickTest() }
@@ -2030,6 +2033,177 @@ private fun AppUsageAuditPanel() {
             }
             Text(
                 "حریم خصوصی: آمار استفاده می‌تواند اطلاعات حساسی درباره عادت‌های کاربر آشکار کند. برنامه فقط با انتخاب خودت آن را از Android می‌خواند؛ داده‌ها در این قابلیت آپلود یا به سرویس بیرونی ارسال نمی‌شوند. این گزارش بر اساس برنامه‌های قابل‌مشاهده در لانچر است و ممکن است کامل نباشد.",
+                color = Color(0xFFFBBF24), fontSize = 11.sp
+            )
+        }
+    }
+}
+
+private data class SensitivePermissionEntry(
+    val appLabel: String,
+    val packageName: String,
+    val permissionName: String,
+    val granted: Boolean,
+    val isSystemApp: Boolean
+)
+
+private fun loadSensitivePermissionAudit(context: Context): List<SensitivePermissionEntry> {
+    val packageManager = context.packageManager
+    val apps = loadLaunchableApps(context)
+    val results = mutableListOf<SensitivePermissionEntry>()
+
+    for (app in apps) {
+        val packageInfo = runCatching {
+            @Suppress("DEPRECATION")
+            packageManager.getPackageInfo(app.packageName, PackageManager.GET_PERMISSIONS)
+        }.getOrNull() ?: continue
+
+        val requested = packageInfo.requestedPermissions ?: continue
+        val flags = packageInfo.requestedPermissionsFlags
+        requested.forEachIndexed { index, permissionName ->
+            val permissionInfo = runCatching {
+                @Suppress("DEPRECATION")
+                packageManager.getPermissionInfo(permissionName, 0)
+            }.getOrNull() ?: return@forEachIndexed
+
+            val baseProtection = permissionInfo.protectionLevel and PermissionInfo.PROTECTION_MASK_BASE
+            if (baseProtection != PermissionInfo.PROTECTION_DANGEROUS) return@forEachIndexed
+
+            val isGranted = (flags?.getOrNull(index) ?: 0) and PackageInfo.REQUESTED_PERMISSION_GRANTED != 0
+            results += SensitivePermissionEntry(
+                appLabel = app.label,
+                packageName = app.packageName,
+                permissionName = permissionName,
+                granted = isGranted,
+                isSystemApp = app.isSystemApp
+            )
+        }
+    }
+
+    return results.sortedWith(
+        compareBy<SensitivePermissionEntry> { it.appLabel.lowercase(Locale.getDefault()) }
+            .thenBy { it.permissionName }
+    )
+}
+
+private fun readablePermissionName(permissionName: String): String = when (permissionName) {
+    "android.permission.CAMERA" -> "دوربین"
+    "android.permission.RECORD_AUDIO" -> "میکروفون"
+    "android.permission.ACCESS_FINE_LOCATION" -> "موقعیت دقیق"
+    "android.permission.ACCESS_COARSE_LOCATION" -> "موقعیت تقریبی"
+    "android.permission.READ_CONTACTS" -> "خواندن مخاطبان"
+    "android.permission.WRITE_CONTACTS" -> "تغییر مخاطبان"
+    "android.permission.READ_CALL_LOG" -> "خواندن سابقه تماس"
+    "android.permission.WRITE_CALL_LOG" -> "تغییر سابقه تماس"
+    "android.permission.READ_SMS" -> "خواندن پیامک"
+    "android.permission.SEND_SMS" -> "ارسال پیامک"
+    "android.permission.RECEIVE_SMS" -> "دریافت پیامک"
+    "android.permission.READ_PHONE_STATE" -> "وضعیت تلفن"
+    "android.permission.READ_CALENDAR" -> "خواندن تقویم"
+    "android.permission.WRITE_CALENDAR" -> "تغییر تقویم"
+    "android.permission.BODY_SENSORS" -> "حسگرهای بدن"
+    "android.permission.READ_MEDIA_IMAGES" -> "خواندن تصاویر"
+    "android.permission.READ_MEDIA_VIDEO" -> "خواندن ویدئوها"
+    "android.permission.READ_MEDIA_AUDIO" -> "خواندن فایل‌های صوتی"
+    "android.permission.POST_NOTIFICATIONS" -> "ارسال اعلان"
+    "android.permission.BLUETOOTH_CONNECT" -> "اتصال به دستگاه‌های بلوتوث"
+    else -> permissionName.substringAfterLast('.')
+}
+
+@Composable
+private fun SensitivePermissionsAuditPanel() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var entries by remember { mutableStateOf<List<SensitivePermissionEntry>>(emptyList()) }
+    var isLoading by remember { mutableStateOf(false) }
+    var hasScanned by remember { mutableStateOf(false) }
+    var message by remember {
+        mutableStateOf("با انتخاب دکمه، مجوزهای خطرناکِ اعلام‌شده در برنامه‌های قابل‌مشاهده بررسی می‌شوند. هیچ مجوزی تغییر داده نمی‌شود.")
+    }
+
+    Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+        Column(
+            Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Text("بررسی مجوزهای حساس برنامه‌ها", color = Color.White, fontWeight = FontWeight.Bold)
+            Text(
+                "فقط مجوزهایی فهرست می‌شوند که برنامه درخواست کرده و Android آن‌ها را در سطح dangerous طبقه‌بندی می‌کند. این فهرست به‌تنهایی نشانه جاسوسی یا بدافزار نیست.",
+                color = Muted, fontSize = 12.sp
+            )
+            Button(
+                onClick = {
+                    if (isLoading) return@Button
+                    isLoading = true
+                    message = "در حال بررسی مجوزهای اعلام‌شده…"
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching { loadSensitivePermissionAudit(context) }
+                        }
+                        result.onSuccess {
+                            entries = it
+                            hasScanned = true
+                            message = if (it.isEmpty()) {
+                                "مجوز حساس قابل‌نمایشی در برنامه‌های قابل‌مشاهده پیدا نشد."
+                            } else {
+                                "بررسی تمام شد؛ ${it.size} مورد مجوز حساس در برنامه‌های قابل‌مشاهده پیدا شد."
+                            }
+                        }.onFailure {
+                            message = "بررسی مجوزها انجام نشد: ${it.message ?: "خطای نامشخص"}"
+                        }
+                        isLoading = false
+                    }
+                },
+                enabled = !isLoading,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (isLoading) "در حال بررسی…" else if (hasScanned) "بررسی دوباره مجوزها" else "شروع ممیزی مجوزها") }
+            Text(message, color = Muted, fontSize = 12.sp)
+            if (hasScanned && entries.isNotEmpty()) {
+                val grantedCount = entries.count { it.granted }
+                Text(
+                    "اعطاشده: ${grantedCount} · درخواست‌شده ولی اعطا‌نشده: ${entries.size - grantedCount}",
+                    color = Color(0xFFB9D7E8), fontSize = 12.sp
+                )
+                entries.take(80).forEach { entry ->
+                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF202F43))) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(entry.appLabel, color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                readablePermissionName(entry.permissionName),
+                                color = Color(0xFFB9D7E8), fontSize = 12.sp
+                            )
+                            Text(
+                                if (entry.granted) "وضعیت: مجوز اعطا شده" else "وضعیت: مجوز اعطا نشده",
+                                color = if (entry.granted) Color(0xFFFBBF24) else Color(0xFF86EFAC),
+                                fontSize = 11.sp
+                            )
+                            Text(
+                                "${entry.packageName} · ${if (entry.isSystemApp) "سیستمی" else "کاربر"}",
+                                color = Muted, fontSize = 10.sp
+                            )
+                            Button(
+                                onClick = {
+                                    val intent = Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.parse("package:${entry.packageName}")
+                                    )
+                                    runCatching { context.startActivity(intent) }
+                                        .onFailure { message = "باز کردن صفحه اطلاعات برنامه ممکن نشد." }
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("بررسی تنظیمات این برنامه") }
+                        }
+                    }
+                }
+                if (entries.size > 80) {
+                    Text("برای خوانایی، ۸۰ مورد اول از مجموع ${entries.size} مورد نمایش داده شده‌اند.", color = Muted, fontSize = 11.sp)
+                }
+            }
+            Text(
+                "حریم خصوصی و محدودیت: فقط نام بسته‌ها و فراداده مجوزهای برنامه‌های دارای فعالیت لانچر خوانده می‌شود؛ محتوای پیامک، مخاطبان، فایل‌ها یا موقعیت مکانی خوانده نمی‌شود. هیچ مجوزی خودکار لغو یا اعطا نمی‌شود. Android ممکن است بعضی بسته‌ها را پنهان کند.",
                 color = Color(0xFFFBBF24), fontSize = 11.sp
             )
         }
