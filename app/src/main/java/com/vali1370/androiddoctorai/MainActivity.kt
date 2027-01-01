@@ -1555,7 +1555,7 @@ private fun RepairUtilitiesPanel() {
                 modifier = Modifier.fillMaxWidth()
             ) { Text("بررسی برنامه‌های نصب‌شده") }
             Button(
-                onClick = { launchSettings(Settings.ACTION_STORAGE_SETTINGS, Settings.ACTION_SETTINGS) },
+                onClick = { launchSettings(Settings.ACTION_SETTINGS) },
                 modifier = Modifier.fillMaxWidth()
             ) { Text("تنظیمات فضای ذخیره‌سازی") }
         }
