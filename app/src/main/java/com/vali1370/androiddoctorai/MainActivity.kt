@@ -1775,6 +1775,7 @@ private fun loadLaunchableApps(context: Context): List<InstalledAppEntry> {
         }
         .distinctBy { it.packageName }
         .sortedBy { it.label.lowercase(Locale.getDefault()) }
+        .toList()
 }
 
 @Composable
