@@ -824,7 +824,7 @@ private fun MotionSensorQuickTest() {
         ) {
             Text("تست حرکتی شتاب‌سنج و ژیروسکوپ", color = Color.White, fontWeight = FontWeight.Bold)
             Text(
-                "شتاب‌سنج: \${if (accelerometer != null) "شناسایی شد" else "در دسترس نیست"} · ژیروسکوپ: \${if (gyroscope != null) "شناسایی شد" else "در دسترس نیست"}",
+                "شتاب‌سنج: ${if (accelerometer != null) "شناسایی شد" else "در دسترس نیست"} · ژیروسکوپ: ${if (gyroscope != null) "شناسایی شد" else "در دسترس نیست"}",
                 color = Muted, fontSize = 12.sp
             )
             Button(
