@@ -1,6 +1,8 @@
 package com.vali1370.androiddoctorai
 
 import android.app.ActivityManager
+import android.app.AppOpsManager
+import android.app.usage.UsageStatsManager
 import android.bluetooth.BluetoothManager
 import android.location.LocationManager
 import android.content.Context
@@ -30,6 +32,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Environment
 import android.os.PowerManager
+import android.os.Process
 import android.os.StatFs
 import android.provider.Settings
 import androidx.activity.ComponentActivity
@@ -496,6 +499,8 @@ fun Dashboard(report: DiagnosticReport, onRefresh: () -> Unit, isScanning: Boole
         item { EmptyFolderScanner() }
         item { Header("ممیزی برنامه‌های نصب‌شده") }
         item { InstalledAppsAuditPanel() }
+        item { Header("آمار استفاده از برنامه‌ها") }
+        item { AppUsageAuditPanel() }
         item { RepairUtilitiesPanel() }
         item { HardwareQuickTests() }
         item { CameraQuickTest() }
@@ -1874,3 +1879,160 @@ private fun InstalledAppsAuditPanel() {
         }
     }
 }
+
+private data class AppUsageEntry(
+    val label: String,
+    val packageName: String,
+    val foregroundTimeMillis: Long,
+    val isSystemApp: Boolean
+)
+
+private fun hasUsageStatsAccess(context: Context): Boolean {
+    val appOps = context.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+    @Suppress("DEPRECATION")
+    val mode = appOps.checkOpNoThrow(
+        AppOpsManager.OPSTR_GET_USAGE_STATS,
+        Process.myUid(),
+        context.packageName
+    )
+    return mode == AppOpsManager.MODE_ALLOWED
+}
+
+private fun loadRecentAppUsage(context: Context): List<AppUsageEntry> {
+    val usageManager = context.getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
+    val endTime = System.currentTimeMillis()
+    val startTime = endTime - 7L * 24L * 60L * 60L * 1000L
+    val visibleApps = loadLaunchableApps(context).associateBy { it.packageName }
+    val usageByPackage = usageManager.queryUsageStats(
+        UsageStatsManager.INTERVAL_DAILY,
+        startTime,
+        endTime
+    ).orEmpty()
+        .asSequence()
+        .filter { it.totalTimeInForeground > 0L && visibleApps.containsKey(it.packageName) }
+        .groupBy { it.packageName }
+        .mapValues { (_, entries) -> entries.sumOf { it.totalTimeInForeground } }
+
+    return usageByPackage.mapNotNull { (packageName, duration) ->
+        val app = visibleApps[packageName] ?: return@mapNotNull null
+        AppUsageEntry(app.label, packageName, duration, app.isSystemApp)
+    }.sortedByDescending { it.foregroundTimeMillis }
+}
+
+private fun formatUsageDuration(durationMillis: Long): String {
+    val totalMinutes = (durationMillis / 60_000L).coerceAtLeast(0L)
+    val hours = totalMinutes / 60L
+    val minutes = totalMinutes % 60L
+    return if (hours > 0L) "${hours} ساعت و ${minutes} دقیقه" else "${minutes} دقیقه"
+}
+
+@Composable
+private fun AppUsageAuditPanel() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var hasAccess by remember { mutableStateOf(hasUsageStatsAccess(context)) }
+    var isLoading by remember { mutableStateOf(false) }
+    var entries by remember { mutableStateOf<List<AppUsageEntry>>(emptyList()) }
+    var hasReport by remember { mutableStateOf(false) }
+    var message by remember {
+        mutableStateOf("برای مشاهده زمان استفاده، دسترسی ویژه Usage Access را خودت در تنظیمات Android فعال کن. این داده فقط روی همین دستگاه خوانده می‌شود.")
+    }
+
+    val settingsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) {
+        hasAccess = hasUsageStatsAccess(context)
+        message = if (hasAccess) {
+            "دسترسی فعال شد. حالا گزارش ۷ روز اخیر را اجرا کن."
+        } else {
+            "دسترسی Usage Access هنوز فعال نیست؛ بدون آن امکان تهیه گزارش وجود ندارد."
+        }
+    }
+
+    Card(colors = CardDefaults.cardColors(containerColor = Panel)) {
+        Column(
+            Modifier.fillMaxWidth().padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(9.dp)
+        ) {
+            Text("برنامه‌های پرکاربرد · ۷ روز اخیر", color = Color.White, fontWeight = FontWeight.Bold)
+            Text(
+                "این گزارش فقط مدت حضور برنامه در پیش‌زمینه را نشان می‌دهد؛ زمان استفاده به معنی مصرف باتری، CPU یا وجود خرابی نیست.",
+                color = Muted, fontSize = 12.sp
+            )
+            Text(
+                if (hasAccess) "وضعیت دسترسی: فعال" else "وضعیت دسترسی: غیرفعال",
+                color = if (hasAccess) Color(0xFF86EFAC) else Color(0xFFFBBF24),
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Button(
+                onClick = {
+                    val intent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
+                    runCatching { settingsLauncher.launch(intent) }
+                        .onFailure {
+                            runCatching { settingsLauncher.launch(Intent(Settings.ACTION_SETTINGS)) }
+                                .onFailure { message = "باز کردن تنظیمات دسترسی Usage Access ممکن نشد." }
+                        }
+                },
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (hasAccess) "بررسی یا تغییر دسترسی" else "فعال‌سازی دسترسی آمار استفاده") }
+            Button(
+                onClick = {
+                    hasAccess = hasUsageStatsAccess(context)
+                    if (!hasAccess) {
+                        message = "ابتدا Usage Access را از تنظیمات فعال کن."
+                        return@Button
+                    }
+                    if (isLoading) return@Button
+                    isLoading = true
+                    message = "در حال خواندن آمار استفاده محلی…"
+                    scope.launch {
+                        val result = withContext(Dispatchers.IO) {
+                            runCatching { loadRecentAppUsage(context) }
+                        }
+                        result.onSuccess {
+                            entries = it
+                            hasReport = true
+                            message = if (it.isEmpty()) {
+                                "داده قابل‌نمایشی پیدا نشد. ممکن است دسترسی تازه فعال شده باشد یا Android داده‌ای در این بازه ارائه نکند."
+                            } else {
+                                "گزارش آماده شد؛ ${it.size} برنامه دارای زمان استفاده نمایش داده می‌شود."
+                            }
+                        }.onFailure {
+                            message = "خواندن آمار استفاده ممکن نشد: ${it.message ?: "خطای نامشخص"}"
+                        }
+                        isLoading = false
+                    }
+                },
+                enabled = hasAccess && !isLoading,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text(if (isLoading) "در حال تهیه گزارش…" else "بررسی استفاده ۷ روز اخیر") }
+            Text(message, color = Muted, fontSize = 12.sp)
+            if (hasReport && entries.isNotEmpty()) {
+                entries.take(20).forEachIndexed { index, app ->
+                    Card(colors = CardDefaults.cardColors(containerColor = Color(0xFF202F43))) {
+                        Column(
+                            Modifier.fillMaxWidth().padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text("${index + 1}. ${app.label}", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text(formatUsageDuration(app.foregroundTimeMillis), color = Neon, fontSize = 13.sp)
+                            Text(
+                                "${app.packageName} · ${if (app.isSystemApp) "سیستمی" else "کاربر"}",
+                                color = Muted, fontSize = 10.sp
+                            )
+                        }
+                    }
+                }
+                if (entries.size > 20) {
+                    Text("برای خوانایی، ۲۰ برنامه اول از مجموع ${entries.size} مورد نمایش داده شده‌اند.", color = Muted, fontSize = 11.sp)
+                }
+            }
+            Text(
+                "حریم خصوصی: آمار استفاده می‌تواند اطلاعات حساسی درباره عادت‌های کاربر آشکار کند. برنامه فقط با انتخاب خودت آن را از Android می‌خواند؛ داده‌ها در این قابلیت آپلود یا به سرویس بیرونی ارسال نمی‌شوند. این گزارش بر اساس برنامه‌های قابل‌مشاهده در لانچر است و ممکن است کامل نباشد.",
+                color = Color(0xFFFBBF24), fontSize = 11.sp
+            )
+        }
+    }
+}
+
