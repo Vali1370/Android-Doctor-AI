@@ -2070,7 +2070,7 @@ private fun loadSensitivePermissionAudit(context: Context): List<SensitivePermis
             val baseProtection = permissionInfo.protectionLevel and PermissionInfo.PROTECTION_MASK_BASE
             if (baseProtection != PermissionInfo.PROTECTION_DANGEROUS) return@forEachIndexed
 
-            val isGranted = (flags?.getOrNull(index) ?: 0) and PackageInfo.REQUESTED_PERMISSION_GRANTED != 0
+            val isGranted = ((flags?.getOrNull(index) ?: 0) and PackageInfo.REQUESTED_PERMISSION_GRANTED) != 0
             results += SensitivePermissionEntry(
                 appLabel = app.label,
                 packageName = app.packageName,
